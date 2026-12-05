@@ -5,10 +5,12 @@
 <h1 align="center">Awake</h1>
 
 <p align="center"><b>Keeps your Mac awake while your AI agents work, then lets it sleep when they're done.</b><br>
-A tiny, free, open-source menu bar app. No dependencies, no network access, no tracking.</p>
+A tiny, free, open-source menu bar app. No dependencies, no tracking. The only network request is a daily update check, which you can turn off.</p>
 
 <p align="center"><a href="https://github.com/valerijaspasojevic/awake/releases/latest/download/Awake.zip"><b>⬇ Download Awake for macOS</b></a><br>
-<sub>macOS 13+ · Apple Silicon & Intel</sub></p>
+<sub>macOS 13+ · Apple Silicon & Intel · or <code>brew install --cask valerijaspasojevic/tap/awake</code></sub></p>
+
+<p align="center"><img src="icon/demo.gif" width="560" alt="The Awake menu: off while no agent works, a steaming cup while Claude works, a full cup with Keep Awake on"></p>
 
 ---
 
@@ -18,10 +20,11 @@ You start Claude Code, Codex or another agent on a big task, walk away, and your
 
 - **Agent mode** (on by default) notices when an agent is *working* and keeps the Mac awake. When all agents finish (or sit idle at their prompt for 10 minutes), the Mac sleeps normally again.
 - The **screen can turn off** while the Mac keeps working, which saves power and your display.
-- **Safety limits**: by default, agent mode only runs while you're plugged in and stops after 12 hours.
+- **Keep running with the lid closed** (optional): close your MacBook and let the agents finish.
+- **Safety limits**: by default, agent mode only runs while you're plugged in, stops after 12 hours, and pauses if the Mac runs hot.
 - A **command-line tool** (`awake`) lets scripts and agents control it.
 
-It also does the classic jobs: **Keep Awake** on demand or for a set time, and an optional **Jiggle Mouse** that keeps chat apps showing you as *Active*.
+It also does the classic jobs: **Keep Awake** on demand or for a set time, an optional **Jiggle Mouse** that keeps chat apps showing you as *Active*, and **Clean Keyboard & Screen** for wiping your Mac.
 
 ## Install
 
@@ -32,6 +35,14 @@ It also does the classic jobs: **Keep Awake** on demand or for a set time, and a
 > Click **Done**, open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to Awake.
 > (On macOS 14 and older: right-click Awake → **Open** → **Open**.) You only do this once.
 
+Or with [Homebrew](https://brew.sh):
+
+```sh
+brew tap valerijaspasojevic/tap
+brew trust valerijaspasojevic/tap    # Homebrew 7+ asks you to trust taps outside its own
+brew install --cask awake            # also installs the `awake` command
+```
+
 Optional, from the ☕ menu:
 - **Open at Login** to start Awake automatically.
 - **Install Command Line Tool…** adds the `awake` command (asks for your password once).
@@ -41,10 +52,12 @@ Optional, from the ☕ menu:
 | Item | What it does |
 |---|---|
 | **Keep Awake** / **Keep Awake For…** | Mac and screen stay on, indefinitely or for 30 min to 8 h. |
+| **Keep Running With Lid Closed** | MacBooks only. While Awake keeps the Mac awake, closing the lid doesn't put it to sleep (see [below](#lid-closed-mode)). |
 | **Stay Awake While Agents Work** | Agent mode (see below). |
-| **Agent Settings** | Keep Screen On · Ignore Idle Agents · Only When Plugged In · Stop After (4–24 h or no limit) · Watched Agents · a live list of detected agents with their CPU use. |
+| **Agent Settings** | Keep Screen On · Ignore Idle Agents · Only When Plugged In · Pause When Mac Runs Hot · Stop After (4–24 h or no limit) · Watched Agents · a live list of detected agents with their CPU use. |
 | **Jiggle Mouse** | When you've been idle for ~25 s, nudges the pointer 1 px and back. Needs Accessibility permission (macOS asks the first time). |
-| **Lock Keyboard for Cleaning** | Ignores every key (including media and brightness keys) for up to 2 minutes so you can wipe the keyboard. Mouse and trackpad keep working: click **Unlock Keyboard** in the floating window or the ☕ menu, or press **⌃⌥⌘U**. Needs Accessibility permission. |
+| **Clean Keyboard & Screen** | Turns every screen black (smudges show up best on black) and ignores every key, including media and brightness keys, for up to 2 minutes, so you can wipe both. Clicks on the black screens go nowhere. Click **Done** in the floating window or **Stop Cleaning** in the ☕ menu, or press **⌃⌥⌘U**. Needs Accessibility permission. |
+| **Check for Updates…** | Shows what's new and installs the update in place. Awake also checks once a day and tells you when there's a new version; turn that off in the update window. |
 
 The ☕ icon shows what's happening:
 
@@ -78,6 +91,20 @@ For Claude Code you can skip the guesswork: these hooks tell Awake exactly when 
 
 Each hook takes a few milliseconds. If Claude Code crashes, the hold ends with it.
 
+### Heat and runaway guards
+
+- If the Mac has been **running hot** for 10 minutes (macOS reports its thermal state as serious or critical), Awake tells you, and agents and holds stop keeping it awake so it can cool down and sleep. Turn off **Agent Settings → Pause When Mac Runs Hot** to only get the notification. *Keep Awake* and `awake run` stay on, because you asked for them.
+- If one agent keeps more than **2 CPU cores** busy for 30 minutes straight, Awake tells you once: it may be stuck in a loop.
+
+## Lid-closed mode
+
+A MacBook goes to sleep when you close its lid, whatever apps ask. **Keep Running With Lid Closed** changes that, but only while Awake is keeping the Mac awake (Keep Awake, a working agent, a hold or `awake run`). As soon as nothing needs it, or you quit Awake, closing the lid sleeps the Mac again.
+
+- The first time, Awake asks for your password to install a one-line rule in `/etc/sudoers.d/awake`. The rule lets it run exactly two commands without asking again: `pmset -a disablesleep 1` and `pmset -a disablesleep 0`.
+- For safety, closing the lid sleeps the Mac anyway while it is **running hot** or the **battery is below 20%**. The ☕ menu says *Safe to close the lid* when it isn't going to sleep.
+- A closed MacBook cools less well. Leave it on a desk, never in a bag.
+- To remove the permission: `sudo rm /etc/sudoers.d/awake`. If Awake ever crashes with lid sleep off, opening it again turns lid sleep back on (or run `sudo pmset -a disablesleep 0`).
+
 ## Command line
 
 ```sh
@@ -89,6 +116,10 @@ awake off                     # stop (clears `on` and all holds)
 
 awake run -- npm test         # keep awake exactly while a command runs, then exit with its code
 awake run --screen -- ./train.sh   # same, keep the screen on too
+awake run --notify -- make release # notify when it's done (✅ or ❌, with how long it took)
+
+awake wait                    # block until no agent is working (exit 0)
+awake wait --timeout 2h && say "agents done"   # exit 2 if still busy after 2 h
 
 awake hold backup 3h          # keep awake until released (or for 3 h at most)
 awake release backup
@@ -100,16 +131,19 @@ awake agents off              # turn agent mode off (on to turn it back on)
 
 `awake run` holds its own sleep lock, so it works even when the app isn't running. Every other command starts the app if needed.
 
+`awake wait` waits for working agents and for holds (including other `awake run` commands). It ignores the agent or `awake run` it was started from, so an agent can call it without waiting for itself. Without the Claude Code hooks, an agent counts as working until it has been idle for 10 minutes.
+
 ## Good to know
 
-- **Closing a MacBook's lid** puts it to sleep, whatever any app says. For overnight runs, keep the lid open (the screen can still turn off), or use clamshell mode with power and an external display connected.
+- **Closing a MacBook's lid** puts it to sleep, whatever any app says, unless you turn on [lid-closed mode](#lid-closed-mode) or use clamshell mode with power and an external display connected.
 - **Plugged in only** and **Stop After** apply to agents and holds. *Keep Awake* and `awake run` are always honored, because you asked for them explicitly.
 - Awake uses the same mechanism as Apple's built-in `caffeinate`. You can see what it's doing with `pmset -g assertions`.
 
 ## How it works
 
 - Keeping awake is a macOS power assertion: `PreventUserIdleSystemSleep` (Mac on, screen may sleep) or `PreventUserIdleDisplaySleep` (screen stays on). Quitting Awake releases it immediately.
-- Agent detection reads the process list and CPU time with public APIs (`libproc`, `sysctl`) for your own user's processes only. Nothing leaves your Mac.
+- Agent detection reads the process list and CPU time with public APIs (`libproc`, `sysctl`) for your own user's processes only. Nothing about them leaves your Mac.
+- The update check asks GitHub's API for the latest release, at most once a day, sending nothing but Awake's version. An update is installed only after checking that the download is Awake, at the expected version, with an intact signature.
 - The `awake` command is the same program as the app. It sends commands to the running app as local notifications and reads its status from `~/Library/Application Support/Awake/status.json`.
 
 ## Build from source
@@ -127,9 +161,15 @@ open ~/Applications/Awake.app
 Sources/main.swift       picks app or CLI mode
 Sources/App.swift        menu bar app: menu, settings, power assertion
 Sources/Processes.swift  finds agents and measures their CPU use
+Sources/LidMode.swift    lid-closed mode (pmset disablesleep)
+Sources/KeyboardLock.swift  Clean Keyboard & Screen
+Sources/Updater.swift    update check and in-place install
+Sources/Notifier.swift   notifications
 Sources/CLI.swift        the `awake` command
 Sources/Shared.swift     types shared by app and CLI
 icon/make_icon.swift     draws the hand-drawn icon in code
+icon/make_demo.sh        redraws icon/demo.gif (needs ffmpeg)
+homebrew/awake.rb        the Homebrew cask (copied to the tap on each release)
 ```
 
 The app is ad-hoc signed, not notarized. That's fine for apps you build yourself. Downloaded copies need the one-time *Open Anyway* step above.

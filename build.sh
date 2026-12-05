@@ -27,8 +27,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>Awake</string>
   <key>CFBundleIconFile</key><string>Awake</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.1.0</string>
-  <key>CFBundleVersion</key><string>2</string>
+  <key>CFBundleShortVersionString</key><string>1.2.0</string>
+  <key>CFBundleVersion</key><string>3</string>
   <key>NSHumanReadableCopyright</key><string>MIT License</string>
   <key>LSUIElement</key><true/>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
@@ -41,5 +41,5 @@ echo "Built $APP"
 if [[ "$1" == "--zip" ]]; then
   mkdir -p dist && rm -f dist/Awake.zip
   ditto -c -k --keepParent "$APP" dist/Awake.zip
-  echo "Packed dist/Awake.zip"
+  echo "Packed dist/Awake.zip (sha256 for homebrew/awake.rb: $(shasum -a 256 dist/Awake.zip | cut -d' ' -f1))"
 fi

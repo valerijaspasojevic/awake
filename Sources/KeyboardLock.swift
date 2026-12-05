@@ -1,5 +1,6 @@
-// Locks the keyboard so you can wipe it clean. The mouse and trackpad keep working, so you can always click Unlock;
-// ⌃⌥⌘U also unlocks, and it unlocks by itself after 2 minutes.
+// Locks the keyboard and blacks out every screen so you can wipe both clean. The mouse and trackpad keep working,
+// so you can always click Unlock (clicks on the black screens go nowhere); ⌃⌥⌘U also unlocks, and it unlocks
+// by itself after 2 minutes.
 // Uses a CGEvent tap that swallows key presses, modifier keys and media keys (needs Accessibility permission).
 import Cocoa
 
@@ -15,6 +16,7 @@ final class KeyboardLock {
     private var until: Date?
     private var timer: Timer?
     private var panel: NSPanel?
+    private var covers: [NSWindow] = []
     private var countdown: NSTextField?
     fileprivate var modifiers: CGEventFlags = []
 
@@ -34,6 +36,7 @@ final class KeyboardLock {
         until = Date().addingTimeInterval(Self.maxDuration)
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(timer!, forMode: .common)
+        showCovers()
         showPanel()
         tick()
         onChange?()
@@ -48,6 +51,7 @@ final class KeyboardLock {
         self.tap = nil; source = nil; until = nil; modifiers = []
         timer?.invalidate(); timer = nil
         panel?.orderOut(nil); panel = nil; countdown = nil
+        covers.forEach { $0.orderOut(nil) }; covers = []
         onChange?()
     }
 
@@ -62,16 +66,30 @@ final class KeyboardLock {
         let s = Int(t.rounded(.up)); return String(format: "%d:%02d", s / 60, s % 60)
     }
 
+    // Black windows over every screen, menu bar and Dock included: smudges and dust show up best on black.
+    private func showCovers() {
+        covers = NSScreen.screens.map { screen in
+            let w = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            w.backgroundColor = .black
+            w.level = .screenSaver
+            w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+            w.isReleasedWhenClosed = false
+            w.setFrame(screen.frame, display: false)
+            w.orderFrontRegardless()
+            return w
+        }
+    }
+
     // A small floating window with the countdown and an Unlock button, clickable with the mouse.
     private func showPanel() {
-        let title = NSTextField(labelWithString: "Keyboard locked for cleaning")
+        let title = NSTextField(labelWithString: "Keyboard and screen locked for cleaning")
         let hint = NSTextField(labelWithString: "Click Unlock, or press ⌃⌥⌘U")
         hint.font = .systemFont(ofSize: 11); hint.textColor = .tertiaryLabelColor
         title.font = .systemFont(ofSize: 15, weight: .semibold)
         let count = NSTextField(labelWithString: "")
         count.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         count.textColor = .secondaryLabelColor
-        let button = NSButton(title: "Unlock Keyboard", target: self, action: #selector(unlockClicked))
+        let button = NSButton(title: "Done", target: self, action: #selector(unlockClicked))
         button.bezelColor = .controlAccentColor
         button.keyEquivalent = ""
 
@@ -84,14 +102,14 @@ final class KeyboardLock {
         let p = NSPanel(contentRect: .zero, styleMask: [.titled, .nonactivatingPanel, .fullSizeContentView, .utilityWindow, .hudWindow],
                         backing: .buffered, defer: false)
         p.titleVisibility = .hidden; p.titlebarAppearsTransparent = true
-        p.level = .statusBar
+        p.level = NSWindow.Level(NSWindow.Level.screenSaver.rawValue + 1)   // above the black covers
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         p.isMovableByWindowBackground = true
         p.hidesOnDeactivate = false
         p.contentView = row
         p.setContentSize(row.fittingSize)
-        if let screen = NSScreen.main?.visibleFrame {
-            p.setFrameOrigin(NSPoint(x: screen.midX - p.frame.width / 2, y: screen.maxY - p.frame.height - 40))
+        if let screen = NSScreen.main?.frame {
+            p.setFrameOrigin(NSPoint(x: screen.midX - p.frame.width / 2, y: screen.maxY - p.frame.height - 60))
         }
         p.orderFrontRegardless()
         panel = p; countdown = count

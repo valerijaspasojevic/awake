@@ -4,7 +4,7 @@ import Foundation
 import IOKit.pwr_mgt
 
 enum CLI {
-    static let commands: Set<String> = ["help", "--help", "-h", "version", "--version", "status", "on", "off", "run", "hold", "release", "hook", "agents"]
+    static let commands: Set<String> = ["help", "--help", "-h", "version", "--version", "status", "on", "off", "run", "wait", "hold", "release", "hook", "agents"]
 
     static let usage = """
     awake: keep your Mac awake while you (or your AI agents) work.
@@ -13,7 +13,12 @@ enum CLI {
       awake status [--json]           What's keeping the Mac awake right now
       awake on [DURATION]             Keep awake (screen on), e.g. `awake on`, `awake on 2h`, `awake on 90m`
       awake off                       Stop keeping awake (clears `on` and all holds)
-      awake run [--screen] -- CMD...  Keep awake exactly while CMD runs, then exit with its code
+      awake run [--screen] [--notify] -- CMD...
+                                      Keep awake exactly while CMD runs, then exit with its code
+                                      (--notify: show a notification when it finishes)
+      awake wait [--timeout DURATION] [--quiet]
+                                      Block until no agent is working and no task is holding the Mac awake
+                                      (exit 0), or until the timeout (exit 2)
       awake hold NAME [DURATION]      Keep awake until `awake release NAME` (default: the app's time limit)
       awake release NAME
       awake agents                    List watched agent names and running agents
@@ -53,6 +58,7 @@ enum CLI {
             return report(send(Command(action: "release", name: name)))
 
         case "run": return run(args)
+        case "wait": return wait(args)
         case "hook": hook(args.first ?? ""); return 0   // never fail a hook
 
         case "agents":
@@ -85,6 +91,7 @@ enum CLI {
         if json { print(String(decoding: try! Awake.encoder.encode(s), as: UTF8.self)); return 0 }
         print("\(s.awake ? "☕ Awake" : "💤 Not keeping awake"): \(s.summary)")
         if s.awake { print("   Screen: \(s.screenOn ? "stays on" : "can turn off")") }
+        if s.lidMode == true { print("   Lid: \(s.lidCanClose == true ? "can be closed, the Mac keeps running" : "closing it sleeps the Mac")") }
         if s.manual { print("   Keep Awake: on\(s.manualUntil.map { " until \(formatTime($0))" } ?? "")") }
         for h in s.holds { print("   Hold: \(h.name) (until \(formatTime(h.until)))") }
         print("   Agent mode: \(s.agentMode ? "on" : "off")\(s.agentMode ? agentSettings(s) : "")")
@@ -112,12 +119,14 @@ enum CLI {
     /// Hold a power assertion of our own while a child command runs. Works without the app.
     private static func run(_ args: [String]) -> Int32 {
         var args = args
-        var screen = false
+        var screen = false, notify = false
         while let f = args.first, f.hasPrefix("-") {
             args.removeFirst()
-            if f == "--" { break } else if f == "--screen" { screen = true } else { return fail("Unknown option \(f)") }
+            if f == "--" { break }
+            if f == "--screen" { screen = true } else if f == "--notify" { notify = true } else { return fail("Unknown option \(f)") }
         }
-        guard !args.isEmpty else { return fail("Usage: awake run [--screen] -- CMD [ARGS...]") }
+        guard !args.isEmpty else { return fail("Usage: awake run [--screen] [--notify] -- CMD [ARGS...]") }
+        let started = Date()
 
         var assertion = IOPMAssertionID(0)
         let type = screen ? kIOPMAssertionTypePreventUserIdleDisplaySleep : kIOPMAssertionTypePreventUserIdleSystemSleep
@@ -144,8 +153,62 @@ enum CLI {
 
         var st: Int32 = 0
         while waitpid(child, &st, 0) == -1 && errno == EINTR {}
-        if st & 0x7f == 0 { return (st >> 8) & 0xff }   // exited normally
-        return 128 + (st & 0x7f)                          // killed by a signal
+        let code: Int32 = st & 0x7f == 0 ? (st >> 8) & 0xff   // exited normally
+                                         : 128 + (st & 0x7f)  // killed by a signal
+        if notify {
+            let took = formatDuration(Date().timeIntervalSince(started))
+            let cmd = args.joined(separator: " ")
+            notifyUser(code == 0 ? "✅ Finished" : "❌ Failed", code == 0 ? "\(cmd)\nTook \(took)." : "\(cmd)\nExit code \(code) after \(took).")
+        }
+        return code
+    }
+
+    /// Ask the app to show a notification; fall back to AppleScript if the app can't be reached.
+    private static func notifyUser(_ title: String, _ body: String) {
+        let title = String(title.prefix(120)), body = String(body.prefix(400))
+        if send(Command(action: "notify", name: title, values: [body])) != nil { return }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        p.arguments = ["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", title, body]
+        try? p.run(); p.waitUntilExit()
+    }
+
+    /// Block until nothing (agents, holds, `awake run`) is keeping the Mac awake.
+    /// Ignores the agent or `awake run` this command itself runs under, so it can't wait for itself.
+    private static func wait(_ args: [String]) -> Int32 {
+        var timeout: Int?, quiet = false, i = 0
+        while i < args.count {
+            switch args[i] {
+            case "--quiet", "-q": quiet = true
+            case "--timeout":
+                guard i + 1 < args.count, let m = minutes(args[i + 1]) else { return fail("Usage: awake wait [--timeout DURATION] [--quiet]") }
+                timeout = m; i += 1
+            default: return fail("Unknown option \(args[i])")
+            }
+            i += 1
+        }
+        guard Status.read() != nil || launchApp() else { return fail(noApp) }
+
+        var mine = Set<pid_t>(), pid = getpid()
+        while pid > 1, mine.count < 64, let p = Procs.parent(of: pid) { mine.insert(pid); pid = p }
+        let deadline = timeout.map { Date().addingTimeInterval(Double($0) * 60) }
+        var last = ""
+        while true {
+            guard let s = Status.read() else { return fail("The Awake app quit.") }
+            let busy = s.agents.filter { $0.working && !mine.contains($0.pid) }.map { "\($0.name) (pid \($0.pid))" }
+                     + s.holds.filter { h in !(h.pid.map { mine.contains($0) } ?? false) }.map(\.name)
+            if busy.isEmpty {
+                if !quiet { print("Nothing is working.") }
+                return 0
+            }
+            let line = "Waiting for: " + busy.joined(separator: ", ")
+            if !quiet && line != last { print(line); fflush(stdout); last = line }
+            if let deadline, Date() >= deadline {
+                if !quiet { FileHandle.standardError.write(Data("Timed out.\n".utf8)) }
+                return 2
+            }
+            sleep(5)
+        }
     }
 
     /// Claude Code hooks: UserPromptSubmit → start, Stop/SessionEnd → end.

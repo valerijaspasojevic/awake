@@ -2,7 +2,7 @@
 import Foundation
 
 enum Awake {
-    static let version = "1.1.0"
+    static let version = "1.2.0"
     static let bundleID = "io.github.valerijaspasojevic.awake"
     static let commandNote = Notification.Name("io.github.valerijaspasojevic.awake.command")
     static let repoURL = URL(string: "https://github.com/valerijaspasojevic/awake")!
@@ -23,7 +23,7 @@ enum Awake {
 /// A request from the CLI to the running app (sent as a distributed notification).
 struct Command: Codable {
     var id = UUID().uuidString
-    var action: String           // on, off, hold, release, agent-mode, agents-add, agents-remove, agents-reset, ping
+    var action: String           // on, off, hold, release, notify, agent-mode, agents-add, agents-remove, agents-reset, ping
     var name: String? = nil
     var minutes: Int? = nil
     var pid: Int32? = nil
@@ -54,6 +54,8 @@ struct Status: Codable {
     var maxHours: Int
     var keepScreenOnForAgents: Bool
     var ignoreIdleAgents: Bool
+    var lidMode: Bool?          // "Keep Running With Lid Closed" is on
+    var lidCanClose: Bool?      // lid sleep is off right now
 
     static func read() -> Status? {
         guard let data = try? Data(contentsOf: Awake.statusURL),

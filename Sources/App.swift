@@ -3,8 +3,9 @@ import Cocoa
 import IOKit.pwr_mgt
 import ApplicationServices
 import ServiceManagement
+import UserNotifications
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotificationCenterDelegate {
     enum Level { case none, system, display }
     struct Hold { var until: Date; var pid: pid_t? }
 
@@ -12,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let d = UserDefaults.standard
     private let tracker = AgentTracker()
     private let keyboardLock = KeyboardLock()
+    private let updater = Updater()
     private var assertionID: IOPMAssertionID = 0
     private var level: Level = .none
     private var holds: [String: Hold] = [:]
@@ -23,6 +25,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var tickTimer: Timer?
     private var jiggleTimer: Timer?
     private var lastCommandID: String?
+    private var hotSince: Date?             // when the Mac started running hot (thermal state serious or worse)
+    private var hotNotified = false
+    private var busySince: [pid_t: Date] = [:]   // agents using lots of CPU, and since when
+    private var busyNotified: Set<pid_t> = []
+
+    /// Hot for this long while keeping awake → notify, and pause agents and holds if the setting is on.
+    static let hotLimit: TimeInterval = 10 * 60
+    /// One agent using this many cores for `busyLimit` → notify (it may be stuck in a loop).
+    static let busyCores = 2.0
+    static let busyLimit: TimeInterval = 30 * 60
 
     // MARK: Settings
 
@@ -33,12 +45,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var ignoreIdle: Bool { get { d.bool(forKey: "ignoreIdle") } set { d.set(newValue, forKey: "ignoreIdle") } }
     private var pluggedInOnly: Bool { get { d.bool(forKey: "pluggedInOnly") } set { d.set(newValue, forKey: "pluggedInOnly") } }
     private var maxHours: Int { get { d.integer(forKey: "maxHours") } set { d.set(newValue, forKey: "maxHours") } }
+    private var lidMode: Bool { get { d.bool(forKey: "lidMode") } set { d.set(newValue, forKey: "lidMode") } }
+    /// Whether we turned lid sleep off. Persisted, so a relaunch after a crash turns it back on.
+    private var lidApplied: Bool { get { d.bool(forKey: "lidApplied") } set { d.set(newValue, forKey: "lidApplied") } }
+    private var lidNote: String?
+    private var pauseWhenHot: Bool { get { d.bool(forKey: "pauseWhenHot") } set { d.set(newValue, forKey: "pauseWhenHot") } }
     private var watched: [String] { get { d.stringArray(forKey: "watched") ?? Awake.defaultAgents } set { d.set(newValue, forKey: "watched") } }
 
     // MARK: Lifecycle
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        d.register(defaults: ["agentMode": true, "ignoreIdle": true, "pluggedInOnly": true, "maxHours": 12, "agentScreen": false])
+        d.register(defaults: ["agentMode": true, "ignoreIdle": true, "pluggedInOnly": true, "maxHours": 12, "agentScreen": false,
+                              "pauseWhenHot": true, "autoUpdateCheck": true])
+        UNUserNotificationCenter.current().delegate = self
         let menu = NSMenu(); menu.delegate = self
         statusItem.menu = menu
 
@@ -46,19 +65,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                                             object: nil, suspensionBehavior: .deliverImmediately)
         keyboardLock.onChange = { [weak self] in self?.refreshIcon() }
         if d.bool(forKey: "jiggle") { startJiggle(prompt: false) }
+        NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.update() }
+        updater.onFound = { r in Notifier.post("Awake \(r.version) is available", "Choose Install Update in the ☕ menu.") }
+        updater.start()
         tickTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in self?.tick() }
         tick()
     }
 
+    // Show our notifications even though Awake is a menu bar app.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+        done([.banner, .sound])
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         keyboardLock.unlock()
+        applyLid(false)
         setLevel(.none, reason: "")
         try? FileManager.default.removeItem(at: Awake.statusURL)
     }
 
     private func tick() {
         agents = agentMode ? tracker.scan(watched: watched, ignoreIdle: ignoreIdle) : []
+        watchCPU()
         update()
+    }
+
+    // MARK: Guards
+
+    /// Warn once about an agent that has kept several cores busy for a long time: probably a runaway loop.
+    private func watchCPU() {
+        let now = Date()
+        let alive = Set(agents.map(\.pid))
+        busySince = busySince.filter { alive.contains($0.key) }
+        busyNotified = busyNotified.filter { alive.contains($0) }
+        for a in agents {
+            guard a.cpuPercent >= Self.busyCores * 100 else { busySince[a.pid] = nil; continue }
+            let since = busySince[a.pid] ?? now
+            busySince[a.pid] = since
+            if now.timeIntervalSince(since) >= Self.busyLimit, !busyNotified.contains(a.pid) {
+                busyNotified.insert(a.pid)
+                Notifier.post("\(a.name) has been very busy for \(formatDuration(now.timeIntervalSince(since)))",
+                              "It's using \(Int(a.cpuPercent))% CPU (pid \(a.pid)). If that's unexpected, it may be stuck in a loop.")
+            }
+        }
+    }
+
+    /// Tracks how long the Mac has been running hot. Returns true once it has been hot for `hotLimit`.
+    private func checkHeat(_ now: Date) -> Bool {
+        let state = ProcessInfo.processInfo.thermalState
+        if state == .serious || state == .critical { if hotSince == nil { hotSince = now } }
+        else { hotSince = nil; hotNotified = false }
+        return hotSince.map { now.timeIntervalSince($0) >= Self.hotLimit } ?? false
     }
 
     // MARK: Decide
@@ -72,12 +130,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let autoWanted = !working.isEmpty || !holds.isEmpty
         if !autoWanted { autoSince = nil } else if autoSince == nil { autoSince = now }
 
+        let hot = checkHeat(now)
         paused = nil
         if autoWanted && !manualOn {
             if pluggedInOnly && Procs.onBattery() { paused = "Paused: on battery" }
+            else if pauseWhenHot && hot { paused = "Paused: Mac running hot" }
             else if maxHours > 0, let s = autoSince, now.timeIntervalSince(s) > Double(maxHours) * 3600 { paused = "Stopped after the \(maxHours) h limit" }
         }
         let auto = autoWanted && paused == nil
+
+        if hot && !hotNotified && (manualOn || autoWanted) {
+            hotNotified = true
+            let top = agents.max { $0.cpuPercent < $1.cpuPercent }.map { " \($0.name) is using \(Int($0.cpuPercent))% CPU." } ?? ""
+            Notifier.post("Your Mac has been running hot for \(formatDuration(now.timeIntervalSince(hotSince!)))",
+                          (manualOn ? "Keep Awake stays on because you turned it on." :
+                           pauseWhenHot ? "Awake stopped keeping it awake, so it can sleep." : "Awake is still keeping it awake.") + top)
+        }
 
         // What's keeping the Mac awake, in words.
         var reasons: [String] = []
@@ -100,8 +168,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             detail = paused != nil ? reasons.joined(separator: " · ") : (agentMode ? "Watching for agents" : nil)
             setLevel(.none, reason: "")
         }
+        updateLid()
         refreshIcon()
         writeStatus()
+    }
+
+    // MARK: Lid-closed mode
+
+    /// Lid sleep is off only while Awake keeps the Mac awake, it isn't hot, and the battery isn't low.
+    private func updateLid() {
+        lidNote = nil
+        var want = lidMode && level != .none
+        if want {
+            let thermal = ProcessInfo.processInfo.thermalState
+            if thermal == .serious || thermal == .critical { want = false; lidNote = "Closing the lid sleeps the Mac (running hot)" }
+            else if Procs.onBattery(), let pct = LidMode.batteryPercent(), pct < 20 { want = false; lidNote = "Closing the lid sleeps the Mac (battery below 20%)" }
+            else { lidNote = "Safe to close the lid" }
+        }
+        applyLid(want)
+    }
+
+    private func applyLid(_ want: Bool) {
+        guard want != lidApplied else { return }
+        if LidMode.set(want) { lidApplied = want; return }
+        if want {
+            lidMode = false; lidNote = nil
+            Notifier.post("Lid-closed mode is off", "Awake couldn't change the lid setting. Turn it on again from the ☕ menu.")
+        } else {
+            lidApplied = false
+            Notifier.post("Couldn't turn lid sleep back on", "Run this in Terminal: sudo pmset -a disablesleep 0")
+        }
+    }
+
+    @objc private func toggleLidMode() {
+        if lidMode { lidMode = false; update(); return }
+        if !LidMode.permissionInstalled {
+            let a = NSAlert()
+            a.messageText = "Keep running with the lid closed?"
+            a.informativeText = "A MacBook sleeps when you close the lid, whatever apps ask. With this on, Awake turns that off while it's "
+                + "keeping your Mac awake, and back on as soon as it stops.\n\n"
+                + "Awake asks for your password once, to allow itself one command: pmset disablesleep.\n\n"
+                + "It pauses when the Mac runs hot or the battery is below 20%. Never put a running Mac in a bag."
+            a.addButton(withTitle: "Continue"); a.addButton(withTitle: "Cancel")
+            NSApp.activate(ignoringOtherApps: true)
+            guard a.runModal() == .alertFirstButtonReturn else { return }
+            if let err = LidMode.installPermission() {
+                if !err.isEmpty { show("Couldn't turn on lid-closed mode", err) }
+                return
+            }
+        }
+        lidMode = true; update()
     }
 
     private func setLevel(_ new: Level, reason: String) {
@@ -133,6 +249,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             holds[c.name ?? "task"] = Hold(until: now.addingTimeInterval(Double(minutes) * 60), pid: c.pid)
         case "release":
             holds[c.name ?? "task"] = nil
+        case "notify":
+            Notifier.post(c.name ?? "Awake", c.values?.first ?? "")
         case "agent-mode":
             agentMode = c.flag ?? true
         case "agents-add":
@@ -154,7 +272,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                        agents: agents.map { AgentInfo(name: $0.name, pid: $0.pid, working: $0.working, cpuPercent: $0.cpuPercent) },
                        holds: holds.map { HoldInfo(name: $0.key, until: $0.value.until, pid: $0.value.pid) }.sorted { $0.name < $1.name },
                        watched: watched, onlyWhenPluggedIn: pluggedInOnly, maxHours: maxHours,
-                       keepScreenOnForAgents: agentScreen, ignoreIdleAgents: ignoreIdle)
+                       keepScreenOnForAgents: agentScreen, ignoreIdleAgents: ignoreIdle,
+                       lidMode: lidMode, lidCanClose: lidApplied)
         try? FileManager.default.createDirectory(at: Awake.supportDir, withIntermediateDirectories: true)
         try? Awake.encoder.encode(s).write(to: Awake.statusURL, options: .atomic)
     }
@@ -178,6 +297,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.removeAllItems()
         menu.addItem(label(summary, bold: true))
         if let detail, !detail.isEmpty { menu.addItem(label(detail)) }
+        if let lidNote { menu.addItem(label(lidNote)) }
         menu.addItem(.separator())
 
         menu.addItem(item("Keep Awake", #selector(toggleAwake), on: manualOn && manualUntil == nil, key: "a"))
@@ -186,6 +306,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             forMenu.addItem(item(title, #selector(awakeFor(_:)), tag: mins))
         }
         menu.addItem(submenu("Keep Awake For", forMenu, on: manualUntil != nil))
+        if LidMode.hasLid || lidMode { menu.addItem(item("Keep Running With Lid Closed", #selector(toggleLidMode), on: lidMode)) }
         menu.addItem(.separator())
 
         menu.addItem(item("Stay Awake While Agents Work", #selector(toggleAgentMode), on: agentMode))
@@ -193,6 +314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         s.addItem(item("Keep Screen On", #selector(toggleAgentScreen), on: agentScreen))
         s.addItem(item("Ignore Idle Agents (10 min)", #selector(toggleIgnoreIdle), on: ignoreIdle))
         s.addItem(item("Only When Plugged In", #selector(togglePluggedIn), on: pluggedInOnly))
+        s.addItem(item("Pause When Mac Runs Hot", #selector(togglePauseWhenHot), on: pauseWhenHot))
         let limit = NSMenu()
         for h in [4, 8, 12, 24, 0] { limit.addItem(item(h == 0 ? "No Limit" : "\(h) hours", #selector(setLimit(_:)), on: maxHours == h, tag: h)) }
         s.addItem(submenu("Stop After", limit))
@@ -207,11 +329,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(item("Jiggle Mouse", #selector(toggleJiggle), on: jiggleTimer != nil, key: "j"))
         menu.addItem(keyboardLock.isLocked
-            ? item("Unlock Keyboard (\(KeyboardLock.format(keyboardLock.remaining)) left)", #selector(toggleKeyboardLock), on: true)
-            : item("Lock Keyboard for Cleaning (2 min)", #selector(toggleKeyboardLock)))
+            ? item("Stop Cleaning (\(KeyboardLock.format(keyboardLock.remaining)) left)", #selector(toggleKeyboardLock), on: true)
+            : item("Clean Keyboard & Screen (2 min)", #selector(toggleKeyboardLock)))
         menu.addItem(.separator())
         menu.addItem(item("Open at Login", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled))
         menu.addItem(item("Install Command Line Tool…", #selector(installCLI)))
+        if let r = updater.available { menu.addItem(item("Install Update (Awake \(r.version))…", #selector(installUpdate))) }
+        else { menu.addItem(item("Check for Updates…", #selector(checkForUpdates))) }
         menu.addItem(item("Awake on GitHub", #selector(openGitHub)))
         menu.addItem(NSMenuItem(title: "Quit Awake", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
     }
@@ -238,6 +362,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleAgentScreen() { agentScreen.toggle(); update() }
     @objc private func toggleIgnoreIdle() { ignoreIdle.toggle(); tick() }
     @objc private func togglePluggedIn() { pluggedInOnly.toggle(); update() }
+    @objc private func togglePauseWhenHot() { pauseWhenHot.toggle(); update() }
     @objc private func setLimit(_ sender: NSMenuItem) { maxHours = sender.tag; update() }
     @objc private func openGitHub() { NSWorkspace.shared.open(Awake.repoURL) }
 
@@ -279,6 +404,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    // MARK: Updates
+
+    @objc private func checkForUpdates() {
+        updater.check { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(.some): self.installUpdate()
+            case .success(.none): self.showUpdateAlert("Awake is up to date", "You have the latest version, \(Awake.version).", buttons: ["OK"])
+            case .failure(let e): self.showUpdateAlert("Couldn't check for updates", e.localizedDescription, buttons: ["OK"])
+            }
+        }
+    }
+
+    @objc private func installUpdate() {
+        guard let r = updater.available else { return checkForUpdates() }
+        let notes = r.notes.count > 600 ? String(r.notes.prefix(600)) + "…" : r.notes
+        switch showUpdateAlert("Awake \(r.version) is available", "You have \(Awake.version).\n\n\(notes)",
+                               buttons: ["Install and Relaunch", "Later", "Release Notes"]) {
+        case .alertFirstButtonReturn:
+            updater.install(r) { [weak self] error in
+                guard let self else { return }
+                if let error {
+                    if self.showUpdateAlert("Couldn't install the update", "\(error.localizedDescription)\n\nYou can download it from GitHub instead.",
+                                            buttons: ["Open Download Page", "Cancel"]) == .alertFirstButtonReturn { NSWorkspace.shared.open(r.pageURL) }
+                } else { self.updater.relaunch() }
+            }
+        case .alertThirdButtonReturn: NSWorkspace.shared.open(r.pageURL)
+        default: break
+        }
+    }
+
+    /// An alert with a "check automatically" checkbox, so that setting lives where people look for it.
+    @discardableResult
+    private func showUpdateAlert(_ title: String, _ text: String, buttons: [String]) -> NSApplication.ModalResponse {
+        let a = NSAlert(); a.messageText = title; a.informativeText = text
+        buttons.forEach { a.addButton(withTitle: $0) }
+        a.showsSuppressionButton = true
+        a.suppressionButton?.title = "Check for updates automatically (once a day)"
+        a.suppressionButton?.state = updater.automatic ? .on : .off
+        NSApp.activate(ignoringOtherApps: true)
+        let response = a.runModal()
+        updater.automatic = a.suppressionButton?.state == .on
+        return response
+    }
+
     private func show(_ title: String, _ text: String) {
         let a = NSAlert(); a.messageText = title; a.informativeText = text
         NSApp.activate(ignoringOtherApps: true); a.runModal()
@@ -290,7 +460,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if keyboardLock.isLocked { keyboardLock.unlock(); return }
         let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         guard AXIsProcessTrustedWithOptions(opts) else {
-            return show("Allow Accessibility", "To lock the keyboard, enable Awake in System Settings → Privacy & Security → Accessibility, then try again.\n\nIf Awake is already on there, select it, remove it with −, and add it again (macOS forgets it after an update).")
+            return show("Allow Accessibility", "To lock the keyboard for cleaning, enable Awake in System Settings → Privacy & Security → Accessibility, then try again.\n\nIf Awake is already on there, select it, remove it with −, and add it again (macOS forgets it after an update).")
         }
         if !keyboardLock.lock() {
             CGRequestListenEventAccess()
