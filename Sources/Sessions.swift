@@ -64,7 +64,7 @@ enum Sessions {
             guard let parent = Procs.parent(of: p) else { break }
             p = parent; hops += 1
         }
-        guard let app else { return }
+        guard let app else { NSSound.beep(); return }   // e.g. a session started over SSH or by a background service
         if let tty = Procs.tty(pid) {
             let script: String?
             switch app.bundleIdentifier {

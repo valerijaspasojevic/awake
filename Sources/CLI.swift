@@ -106,7 +106,7 @@ enum CLI {
     private static func usage(json: Bool) -> Int32 {
         guard let u = Usage.read(), !u.isEmpty else {
             if json { print("{}"); return 0 }
-            print("No Claude usage yet. Choose Agent Settings → Set Up Claude Usage Meter… in the ☕ menu; it shows after Claude's next reply.")
+            print("No Claude usage yet. Choose Claude Usage → Set Up Usage Meter… in the ☕ menu; it shows after Claude's next reply.")
             return 1
         }
         if json { print(String(decoding: try! Awake.encoder.encode(u), as: UTF8.self)); return 0 }

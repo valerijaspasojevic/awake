@@ -337,44 +337,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         if let lidNote { menu.addItem(label(lidNote)) }
         menu.addItem(.separator())
 
-        // Sessions: one row per agent, click to jump to its terminal.
-        sessions = Sessions.list(agents: agents)
-        if !sessions.isEmpty {
-            menu.addItem(label("Sessions", bold: true))
-            for s in sessions {
-                let state: String, symbol: String, color: NSColor
-                switch s.state {
-                case .working: state = "working"; symbol = "circle.fill"; color = .systemGreen
-                case .needsYou: state = "needs you"; symbol = "exclamationmark.circle.fill"; color = .systemOrange
-                case .idle: state = "idle"; symbol = "circle"; color = .secondaryLabelColor
-                }
-                let when = s.since.map { " · \(formatAgo($0))" } ?? ""
-                let i = item("\(s.folder) — \(state)\(when)", #selector(revealSession(_:)), tag: Int(s.pid))
-                i.image = NSImage(systemSymbolName: symbol, accessibilityDescription: state)?
-                    .withSymbolConfiguration(.init(pointSize: 10, weight: .regular).applying(.init(paletteColors: [color])))
-                i.toolTip = [s.agent, "pid \(s.pid)", s.title, s.detail].compactMap { $0 }.joined(separator: " · ")
-                menu.addItem(i)
-            }
-            menu.addItem(.separator())
-        }
-
-        // Claude usage limits.
-        usage = Usage.read()
-        if let u = usage, !u.isEmpty {
-            menu.addItem(label("Claude Usage", bold: true))
-            for (name, w) in [("5-hour", u.fiveHour), ("Weekly", u.sevenDay), ("Spend", u.spend)] {
-                guard let w else { continue }
-                let i = label("\(name)  \(Int(w.usedPercent.rounded()))%  · resets \(Usage.resetText(w.resetsAt))")
-                i.image = usageBar(w.usedPercent)
-                menu.addItem(i)
-            }
-            menu.addItem(item("Show Usage in Menu Bar", #selector(toggleUsageInBar), on: usageInBar))
-            menu.addItem(.separator())
-        } else if Usage.isSetUp {
-            menu.addItem(label("Claude usage shows after Claude's next reply"))
-            menu.addItem(.separator())
-        }
-
         menu.addItem(item("Keep Awake", #selector(toggleAwake), on: manualOn && manualUntil == nil, key: "a"))
         let forMenu = NSMenu()
         for (title, mins) in [("30 minutes", 30), ("1 hour", 60), ("2 hours", 120), ("4 hours", 240), ("8 hours", 480)] {
@@ -395,12 +357,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         s.addItem(submenu("Stop After", limit))
         s.addItem(.separator())
         s.addItem(item("Watched Agents…", #selector(editWatched)))
-        if !Usage.isSetUp { s.addItem(item("Set Up Claude Usage Meter…", #selector(setUpUsage))) }
-        if !agents.isEmpty {
-            s.addItem(.separator())
-            for a in agents { s.addItem(label("\(a.name) (\(a.pid)): \(a.working ? "working" : "idle"), \(a.cpuPercent)% CPU")) }
-        }
         menu.addItem(submenu("Agent Settings", s))
+        if let i = sessionsMenuItem() { menu.addItem(i) }
+        menu.addItem(usageMenuItem())
         menu.addItem(.separator())
 
         // Your own wellbeing: break reminder and box breathing.
@@ -465,6 +424,71 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             if p > 0 { NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: max(8, r.width * p / 100), height: r.height), xRadius: 4, yRadius: 4).fill() }
             return true
         }
+    }
+
+    /// "Sessions · 1 needs you, 2 working" with one row per agent; click a row to jump to its terminal.
+    private func sessionsMenuItem() -> NSMenuItem? {
+        sessions = Sessions.list(agents: agents)
+        guard !sessions.isEmpty else { return nil }
+        let sub = NSMenu()
+        for s in sessions {
+            let state: String, dot: String, color: NSColor
+            switch s.state {
+            case .working: state = "working"; dot = "●"; color = .systemGreen
+            case .needsYou: state = "needs you"; dot = "●"; color = .systemOrange
+            case .idle: state = "idle"; dot = "○"; color = .secondaryLabelColor
+            }
+            let cpu = agents.first { $0.pid == s.pid }.map { " · \(Int($0.cpuPercent.rounded()))% CPU" } ?? ""
+            let text = "\(s.folder) — \(state)" + (s.since.map { " · \(formatAgo($0))" } ?? "") + cpu
+            let i = item(text, #selector(revealSession(_:)), tag: Int(s.pid))
+            // The dot is part of the text, so rows line up with the rest of the menu.
+            let title = NSMutableAttributedString(string: dot + "  ", attributes: [.foregroundColor: color, .font: NSFont.menuFont(ofSize: 0)])
+            title.append(NSAttributedString(string: text, attributes: [.font: NSFont.menuFont(ofSize: 0)]))
+            i.attributedTitle = title
+            sub.addItem(i)
+        }
+        let counts: [(AgentSession.State, String)] = [(.needsYou, "needs you"), (.working, "working"), (.idle, "idle")]
+        let parts = counts.compactMap { st, word -> String? in
+            let n = sessions.filter { $0.state == st }.count
+            return n > 0 ? "\(n) \(word)" : nil
+        }
+        let row = submenu("Sessions · " + parts.joined(separator: ", "), sub)
+        // "needs you" in orange (an icon would push the whole section's text sideways).
+        let title = NSMutableAttributedString(string: "Sessions · ", attributes: [.font: NSFont.menuFont(ofSize: 0)])
+        for (n, part) in parts.enumerated() {
+            if n > 0 { title.append(NSAttributedString(string: ", ", attributes: [.font: NSFont.menuFont(ofSize: 0)])) }
+            var attrs: [NSAttributedString.Key: Any] = [.font: NSFont.menuFont(ofSize: 0)]
+            if part.hasSuffix("needs you") { attrs[.foregroundColor] = NSColor.systemOrange }
+            title.append(NSAttributedString(string: part, attributes: attrs))
+        }
+        row.attributedTitle = title
+        return row
+    }
+
+    /// "Claude Usage · 5h 42%" with the bars, reset times and settings in a submenu (or the setup, if not set up yet).
+    private func usageMenuItem() -> NSMenuItem {
+        usage = Usage.read()
+        let sub = NSMenu()
+        var title = "Claude Usage"
+        if let u = usage, !u.isEmpty {
+            if let w = u.fiveHour ?? u.sevenDay ?? u.spend {
+                title += " · \(u.fiveHour != nil ? "5h" : u.sevenDay != nil ? "week" : "spend") \(Int(w.usedPercent.rounded()))%"
+            }
+            for (name, w) in [("5-hour", u.fiveHour), ("Weekly", u.sevenDay), ("Spend", u.spend)] {
+                guard let w else { continue }
+                let i = label("\(name)  \(Int(w.usedPercent.rounded()))%  · resets \(Usage.resetText(w.resetsAt))")
+                i.image = usageBar(w.usedPercent)
+                sub.addItem(i)
+            }
+            sub.addItem(label("Updated \(formatAgo(u.updated))\(formatAgo(u.updated) == "just now" ? "" : " ago")"))
+            sub.addItem(.separator())
+            sub.addItem(item("Show in Menu Bar", #selector(toggleUsageInBar), on: usageInBar))
+        } else if Usage.isSetUp {
+            sub.addItem(label("Shows after Claude's next reply"))
+        } else {
+            sub.addItem(item("Set Up Usage Meter…", #selector(setUpUsage)))
+        }
+        return submenu(title, sub)
     }
 
     @objc private func toggleUsageInBar() { usageInBar.toggle(); refreshIcon() }

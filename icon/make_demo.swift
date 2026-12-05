@@ -5,28 +5,26 @@ import Cocoa
 let out = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "demo-frames")
 try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
 
-let W: CGFloat = 560, H: CGFloat = 760, scale: CGFloat = 2
-let barH: CGFloat = 26, iconX: CGFloat = 200
+let W: CGFloat = 860, H: CGFloat = 640, scale: CGFloat = 2
+let barH: CGFloat = 26, iconX: CGFloat = 190
 
 enum Row { case header(String), info(String), mono(String, Double), session(String, NSColor), sep, item(String, check: Bool, key: String?, sub: Bool) }
 
-struct State { let symbol: String; let caption: String; let rows: [Row]; var percent = "42%" }
+struct State { let symbol: String; let caption: String; let rows: [Row]; var submenu: (anchor: String, rows: [Row])? = nil; var percent = "42%" }
 
-func menu(summary: String, detail: String?, lid: String?, keepAwake: Bool, lidOn: Bool, sessions: [(String, NSColor)]) -> [Row] {
+func menu(summary: String, detail: String?, lid: String?, keepAwake: Bool, lidOn: Bool, sessions: String) -> [Row] {
     var r: [Row] = [.header(summary)]
     if let detail { r.append(.info(detail)) }
     if let lid { r.append(.info(lid)) }
     r.append(.sep)
-    if !sessions.isEmpty { r.append(.header("Sessions")); r += sessions.map { .session($0.0, $0.1) }; r.append(.sep) }
-    r += [.header("Claude Usage"), .mono("5-hour  42%  · resets 18:00", 42), .mono("Weekly  18%  · resets Tue 09:00", 18),
-          .item("Show Usage in Menu Bar", check: true, key: nil, sub: false),
-          .sep,
-          .item("Keep Awake", check: keepAwake, key: "⌘ A", sub: false),
+    r += [.item("Keep Awake", check: keepAwake, key: "⌘ A", sub: false),
           .item("Keep Awake For", check: false, key: nil, sub: true),
           .item("Keep Running With Lid Closed", check: lidOn, key: nil, sub: false),
           .sep,
           .item("Stay Awake While Agents Work", check: true, key: nil, sub: false),
           .item("Agent Settings", check: false, key: nil, sub: true),
+          .item(sessions, check: false, key: nil, sub: true),
+          .item("Claude Usage · 5h 42%", check: false, key: nil, sub: true),
           .sep,
           .item("Break Reminder", check: true, key: nil, sub: true),
           .item("Box Breathing", check: false, key: nil, sub: true),
@@ -40,16 +38,21 @@ func menu(summary: String, detail: String?, lid: String?, keepAwake: Bool, lidOn
     return r
 }
 
+let working = "Sessions · 1 needs you, 2 working"
 let states = [
     State(symbol: "cup.and.saucer", caption: "No agent working: your Mac sleeps normally",
           rows: menu(summary: "Off: Mac sleeps normally", detail: "Watching for agents", lid: nil, keepAwake: false, lidOn: true,
-                     sessions: [("website — idle", .gray)])),
+                     sessions: "Sessions · 1 idle")),
     State(symbol: "cup.and.heat.waves.fill", caption: "Agents are working: the Mac stays awake, the screen can sleep",
           rows: menu(summary: "2 agents working (claude, codex)", detail: "Screen can turn off, Mac stays awake", lid: "Safe to close the lid", keepAwake: false, lidOn: true,
-                     sessions: [("api — needs you · 2 min", .systemOrange), ("website — working · 14 min", .systemGreen), ("docs — working · 3 min", .systemGreen)])),
+                     sessions: working),
+          submenu: (working, [.session("api — needs you · 2 min · 1% CPU", .systemOrange), .session("website — working · 14 min · 38% CPU", .systemGreen),
+                              .session("docs — working · 3 min · 12% CPU", .systemGreen)])),
     State(symbol: "cup.and.saucer.fill", caption: "Keep Awake: the Mac and screen stay on",
-          rows: menu(summary: "Keeping awake", detail: nil, lid: "Safe to close the lid", keepAwake: true, lidOn: true,
-                     sessions: [("website — working · 15 min", .systemGreen)])),
+          rows: menu(summary: "Keeping awake", detail: "1 agent working (claude)", lid: "Safe to close the lid", keepAwake: true, lidOn: true,
+                     sessions: "Sessions · 1 working"),
+          submenu: ("Claude Usage · 5h 42%", [.mono("5-hour  42%  · resets 18:00", 42), .mono("Weekly  18%  · resets Tue 09:00", 18),
+                                             .info("Updated just now"), .sep, .item("Show in Menu Bar", check: true, key: nil, sub: false)])),
 ]
 
 func text(_ s: String, _ size: CGFloat, _ color: NSColor, weight: NSFont.Weight = .regular) -> NSAttributedString {
@@ -102,47 +105,68 @@ func render(_ st: State, open: Bool, to url: URL) {
     cap.draw(at: NSPoint(x: capRect.minX + 14, y: capRect.minY + 6))
 
     if open {
-        let mw: CGFloat = 310, rowH: CGFloat = 22, pad: CGFloat = 5
-        func height(_ r: Row) -> CGFloat { if case .sep = r { return 11 } else { return rowH } }
-        let h = st.rows.reduce(pad * 2) { $0 + height($1) }
-        let m = NSRect(x: iconX - 8, y: barH + 4, width: mw, height: h)
-        let shape = NSBezierPath(roundedRect: m, xRadius: 10, yRadius: 10)
-        NSGraphicsContext.saveGraphicsState()
-        let sh = NSShadow(); sh.shadowColor = NSColor(white: 0, alpha: 0.45); sh.shadowBlurRadius = 18; sh.shadowOffset = NSSize(width: 0, height: -6); sh.set()
-        NSColor(white: 0.13, alpha: 0.97).setFill(); shape.fill()
-        NSGraphicsContext.restoreGraphicsState()
-        NSColor(white: 1, alpha: 0.12).setStroke(); shape.lineWidth = 1; shape.stroke()
-
-        var y = m.minY + pad
-        let left = m.minX + 24, right = m.maxX - 14
-        for r in st.rows {
-            switch r {
-            case .sep:
-                NSColor(white: 1, alpha: 0.12).setFill(); NSRect(x: m.minX + 12, y: y + 5, width: mw - 24, height: 1).fill(); y += 11
-            case .header(let s):
-                text(s, 13, NSColor(white: 1, alpha: 0.55), weight: .semibold).draw(at: NSPoint(x: left, y: y + 3)); y += rowH
-            case .info(let s):
-                text(s, 13, NSColor(white: 1, alpha: 0.42)).draw(at: NSPoint(x: left, y: y + 3)); y += rowH
-            case .mono(let s, let pct):
-                NSColor(white: 1, alpha: 0.18).setFill()
-                NSBezierPath(roundedRect: NSRect(x: left, y: y + 7, width: 64, height: 8), xRadius: 4, yRadius: 4).fill()
-                (pct >= 90 ? NSColor.systemRed : pct >= 70 ? .systemOrange : .systemGreen).setFill()
-                NSBezierPath(roundedRect: NSRect(x: left, y: y + 7, width: max(8, 64 * pct / 100), height: 8), xRadius: 4, yRadius: 4).fill()
-                text(s, 13, NSColor(white: 1, alpha: 0.42)).draw(at: NSPoint(x: left + 72, y: y + 3)); y += rowH
-            case .session(let s, let color):
-                color.setFill(); NSBezierPath(ovalIn: NSRect(x: left - 1, y: y + 7, width: 8, height: 8)).fill()
-                text(s, 13, .white).draw(at: NSPoint(x: left + 14, y: y + 3)); y += rowH
-            case .item(let s, let check, let key, let sub):
-                if check { text("✓", 13, .white, weight: .semibold).draw(at: NSPoint(x: m.minX + 9, y: y + 3)) }
-                text(s, 13, .white).draw(at: NSPoint(x: left, y: y + 3))
-                if let key { let k = text(key, 13, NSColor(white: 1, alpha: 0.38)); k.draw(at: NSPoint(x: right - k.size().width, y: y + 3)) }
-                if sub { let c = text("›", 16, NSColor(white: 1, alpha: 0.7), weight: .medium); c.draw(at: NSPoint(x: right - c.size().width, y: y + 1)) }
-                y += rowH
-            }
+        let anchors = drawMenu(st.rows, x: iconX - 8, y: barH + 4, width: 310, highlight: st.submenu?.anchor)
+        if let sub = st.submenu, let ay = anchors[sub.anchor] {
+            _ = drawMenu(sub.rows, x: iconX - 8 + 310 - 4, y: ay - 5, width: 330, highlight: nil)
         }
     }
     NSGraphicsContext.restoreGraphicsState()
     try! rep.representation(using: .png, properties: [:])!.write(to: url)
+}
+
+/// Draws a menu; returns the y of each item's row, so a submenu can open beside it.
+func drawMenu(_ rows: [Row], x: CGFloat, y y0: CGFloat, width mw: CGFloat, highlight: String?) -> [String: CGFloat] {
+    let rowH: CGFloat = 22, pad: CGFloat = 5
+    func height(_ r: Row) -> CGFloat { if case .sep = r { return 11 } else { return rowH } }
+    let h = rows.reduce(pad * 2) { $0 + height($1) }
+    let m = NSRect(x: x, y: y0, width: mw, height: h)
+    let shape = NSBezierPath(roundedRect: m, xRadius: 10, yRadius: 10)
+    NSGraphicsContext.saveGraphicsState()
+    let sh = NSShadow(); sh.shadowColor = NSColor(white: 0, alpha: 0.45); sh.shadowBlurRadius = 18; sh.shadowOffset = NSSize(width: 0, height: -6); sh.set()
+    NSColor(white: 0.13, alpha: 0.97).setFill(); shape.fill()
+    NSGraphicsContext.restoreGraphicsState()
+    NSColor(white: 1, alpha: 0.12).setStroke(); shape.lineWidth = 1; shape.stroke()
+
+    var anchors: [String: CGFloat] = [:]
+    var y = m.minY + pad
+    let left = m.minX + 24, right = m.maxX - 14
+    for r in rows {
+        switch r {
+        case .sep:
+            NSColor(white: 1, alpha: 0.12).setFill(); NSRect(x: m.minX + 12, y: y + 5, width: mw - 24, height: 1).fill(); y += 11
+        case .header(let s):
+            text(s, 13, NSColor(white: 1, alpha: 0.55), weight: .semibold).draw(at: NSPoint(x: left, y: y + 3)); y += rowH
+        case .info(let s):
+            text(s, 13, NSColor(white: 1, alpha: 0.42)).draw(at: NSPoint(x: left, y: y + 3)); y += rowH
+        case .mono(let s, let pct):
+            NSColor(white: 1, alpha: 0.18).setFill()
+            NSBezierPath(roundedRect: NSRect(x: left, y: y + 7, width: 64, height: 8), xRadius: 4, yRadius: 4).fill()
+            (pct >= 90 ? NSColor.systemRed : pct >= 70 ? .systemOrange : .systemGreen).setFill()
+            NSBezierPath(roundedRect: NSRect(x: left, y: y + 7, width: max(8, 64 * pct / 100), height: 8), xRadius: 4, yRadius: 4).fill()
+            text(s, 13, NSColor(white: 1, alpha: 0.42)).draw(at: NSPoint(x: left + 72, y: y + 3)); y += rowH
+        case .session(let s, let color):
+            text("●", 13, color).draw(at: NSPoint(x: left, y: y + 3))
+            text(s, 13, .white).draw(at: NSPoint(x: left + 18, y: y + 3)); y += rowH
+        case .item(let s, let check, let key, let sub):
+            anchors[s] = y
+            if s == highlight {
+                NSColor.controlAccentColor.setFill()
+                NSBezierPath(roundedRect: NSRect(x: m.minX + 5, y: y, width: mw - 10, height: rowH), xRadius: 5, yRadius: 5).fill()
+            }
+            if check { text("✓", 13, .white, weight: .semibold).draw(at: NSPoint(x: m.minX + 9, y: y + 3)) }
+            if s.hasPrefix("Sessions · ") && s.contains("needs you") {
+                let a = NSMutableAttributedString(attributedString: text(s, 13, .white))
+                if s != highlight { a.addAttribute(.foregroundColor, value: NSColor.systemOrange, range: (s as NSString).range(of: "1 needs you")) }
+                a.draw(at: NSPoint(x: left, y: y + 3))
+            } else {
+                text(s, 13, .white).draw(at: NSPoint(x: left, y: y + 3))
+            }
+            if let key { let k = text(key, 13, NSColor(white: 1, alpha: 0.38)); k.draw(at: NSPoint(x: right - k.size().width, y: y + 3)) }
+            if sub { let c = text("›", 16, NSColor(white: 1, alpha: 0.7), weight: .medium); c.draw(at: NSPoint(x: right - c.size().width, y: y + 1)) }
+            y += rowH
+        }
+    }
+    return anchors
 }
 
 var n = 0

@@ -10,7 +10,7 @@ A tiny, free, open-source menu bar app. No dependencies, no tracking. The only n
 <p align="center"><a href="https://github.com/valerijaspasojevic/awake/releases/latest/download/Awake.zip"><b>⬇ Download Awake for macOS</b></a><br>
 <sub>macOS 13+ · Apple Silicon & Intel · or <code>brew install --cask valerijaspasojevic/tap/awake</code></sub></p>
 
-<p align="center"><img src="icon/demo.gif" width="560" alt="The Awake menu: off while no agent works, a steaming cup while Claude works, a full cup with Keep Awake on"></p>
+<p align="center"><img src="icon/demo.gif" width="720" alt="The Awake menu: off while no agent works, a steaming cup while Claude works, a full cup with Keep Awake on"></p>
 
 ---
 
@@ -53,12 +53,12 @@ Optional, from the ☕ menu:
 
 | Item | What it does |
 |---|---|
-| **Sessions** | Each running agent: its project folder, whether it's working, waiting for you or idle, and for how long. Click to bring its terminal to the front (in Terminal and iTerm2 it also selects the right tab). |
-| **Claude Usage** | Your 5-hour and weekly Claude limits, with when they reset (see [below](#claude-usage-meter)). Optionally also next to the ☕. |
 | **Keep Awake** / **Keep Awake For…** | Mac and screen stay on, indefinitely or for 30 min to 8 h. |
 | **Keep Running With Lid Closed** | MacBooks only. While Awake keeps the Mac awake, closing the lid doesn't put it to sleep (see [below](#lid-closed-mode)). |
 | **Stay Awake While Agents Work** | Agent mode (see below). |
-| **Agent Settings** | Keep Screen On · Ignore Idle Agents · Only When Plugged In · Pause When Mac Runs Hot · Stop After (4–24 h or no limit) · Watched Agents · a live list of detected agents with their CPU use. |
+| **Agent Settings** | Keep Screen On · Ignore Idle Agents · Only When Plugged In · Pause When Mac Runs Hot · Stop After (4–24 h or no limit) · Watched Agents. |
+| **Sessions** | The row says how many agents need you, are working or are idle. Its submenu has one line per agent: project folder, status, for how long, and CPU use. Click one to bring its terminal to the front (in Terminal and iTerm2 it also selects the right tab). |
+| **Claude Usage** | The row shows your 5-hour usage; its submenu has the 5-hour and weekly limits with when they reset, and *Show in Menu Bar* (see [below](#claude-usage-meter)). |
 | **Break Reminder** | After 30, 45, 60 or 90 minutes of typing, clicking or scrolling, a gentle nudge to stand up. Five minutes away counts as a break and starts the count again. |
 | **Box Breathing** | A calm full-screen exercise: breathe in 4 s, hold 4 s, out 4 s, hold 4 s, for 4, 6 or 8 cycles, with a timer. Awake's notifications wait until you're done. To silence other apps too, make two shortcuts (Awake shows how): *Awake Focus On* and *Awake Focus Off*, which turn Do Not Disturb on and off. Esc or **Done** stops it. |
 | **Jiggle Mouse** | When you've been idle for ~25 s, nudges the pointer 1 px and back. Needs Accessibility permission (macOS asks the first time). |
@@ -104,7 +104,7 @@ Each hook takes a few milliseconds. If Claude Code crashes, the hold ends with i
 
 ## Claude usage meter
 
-Claude Code reports your subscription's limits (5-hour and weekly) to its status line. **Agent Settings → Set Up Claude Usage Meter…** makes Awake that status line: it adds one entry to `~/.claude/settings.json` (a backup is saved next to it). If you already had a status line, it keeps showing, because Awake runs it for you.
+Claude Code reports your subscription's limits (5-hour and weekly) to its status line. **Claude Usage → Set Up Usage Meter…** makes Awake that status line: it adds one entry to `~/.claude/settings.json` (a backup is saved next to it). If you already had a status line, it keeps showing, because Awake runs it for you.
 
 The numbers appear after Claude's next reply. Awake tells you when a limit passes 80% and 95%. `awake usage` prints them in the terminal. This works with Claude subscriptions (Pro, Max, Team); nothing leaves your Mac.
 

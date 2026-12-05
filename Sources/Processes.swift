@@ -24,7 +24,14 @@ enum Procs {
         }
     }
 
-    static func parent(of pid: pid_t) -> pid_t? { bsdInfo(pid).map { pid_t($0.pbi_ppid) } }
+    /// Parent process. Uses sysctl, which (unlike proc_pidinfo) also works for processes owned by root,
+    /// like the `login` between a terminal app and its shell.
+    static func parent(of pid: pid_t) -> pid_t? {
+        var kp = kinfo_proc(), size = MemoryLayout<kinfo_proc>.size
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, 4, &kp, &size, nil, 0) == 0, size > 0 else { return bsdInfo(pid).map { pid_t($0.pbi_ppid) } }
+        return kp.kp_eproc.e_ppid
+    }
 
     /// The folder a process is working in.
     static func cwd(_ pid: pid_t) -> String? {
