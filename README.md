@@ -22,9 +22,11 @@ You start Claude Code, Codex or another agent on a big task, walk away, and your
 - The **screen can turn off** while the Mac keeps working, which saves power and your display.
 - **Keep running with the lid closed** (optional): close your MacBook and let the agents finish.
 - **Safety limits**: by default, agent mode only runs while you're plugged in, stops after 12 hours, and pauses if the Mac runs hot.
+- **Sessions** lists every running agent with its project and status (working, needs you, idle). Click one to jump to its terminal.
+- The **Claude usage meter** shows your 5-hour and weekly limits, in the menu and next to the ☕.
 - A **command-line tool** (`awake`) lets scripts and agents control it.
 
-It also does the classic jobs: **Keep Awake** on demand or for a set time, an optional **Jiggle Mouse** that keeps chat apps showing you as *Active*, and **Clean Keyboard & Screen** for wiping your Mac.
+It also does the classic jobs: **Keep Awake** on demand or for a set time, an optional **Jiggle Mouse** that keeps chat apps showing you as *Active*, **Clean Keyboard & Screen** for wiping your Mac, and two things for you: a **Break Reminder** and **Box Breathing**.
 
 ## Install
 
@@ -51,10 +53,14 @@ Optional, from the ☕ menu:
 
 | Item | What it does |
 |---|---|
+| **Sessions** | Each running agent: its project folder, whether it's working, waiting for you or idle, and for how long. Click to bring its terminal to the front (in Terminal and iTerm2 it also selects the right tab). |
+| **Claude Usage** | Your 5-hour and weekly Claude limits, with when they reset (see [below](#claude-usage-meter)). Optionally also next to the ☕. |
 | **Keep Awake** / **Keep Awake For…** | Mac and screen stay on, indefinitely or for 30 min to 8 h. |
 | **Keep Running With Lid Closed** | MacBooks only. While Awake keeps the Mac awake, closing the lid doesn't put it to sleep (see [below](#lid-closed-mode)). |
 | **Stay Awake While Agents Work** | Agent mode (see below). |
 | **Agent Settings** | Keep Screen On · Ignore Idle Agents · Only When Plugged In · Pause When Mac Runs Hot · Stop After (4–24 h or no limit) · Watched Agents · a live list of detected agents with their CPU use. |
+| **Break Reminder** | After 30, 45, 60 or 90 minutes of typing, clicking or scrolling, a gentle nudge to stand up. Five minutes away counts as a break and starts the count again. |
+| **Box Breathing** | A calm full-screen exercise: breathe in 4 s, hold 4 s, out 4 s, hold 4 s, for 4, 6 or 8 cycles, with a timer. Awake's notifications wait until you're done. To silence other apps too, make two shortcuts (Awake shows how): *Awake Focus On* and *Awake Focus Off*, which turn Do Not Disturb on and off. Esc or **Done** stops it. |
 | **Jiggle Mouse** | When you've been idle for ~25 s, nudges the pointer 1 px and back. Needs Accessibility permission (macOS asks the first time). |
 | **Clean Keyboard & Screen** | Turns every screen black (smudges show up best on black) and ignores every key, including media and brightness keys, for up to 2 minutes, so you can wipe both. Clicks on the black screens go nowhere. Click **Done** in the floating window or **Stop Cleaning** in the ☕ menu, or press **⌃⌥⌘U**. Needs Accessibility permission. |
 | **Check for Updates…** | Shows what's new and installs the update in place. Awake also checks once a day and tells you when there's a new version; turn that off in the update window. |
@@ -96,6 +102,12 @@ Each hook takes a few milliseconds. If Claude Code crashes, the hold ends with i
 - If the Mac has been **running hot** for 10 minutes (macOS reports its thermal state as serious or critical), Awake tells you, and agents and holds stop keeping it awake so it can cool down and sleep. Turn off **Agent Settings → Pause When Mac Runs Hot** to only get the notification. *Keep Awake* and `awake run` stay on, because you asked for them.
 - If one agent keeps more than **2 CPU cores** busy for 30 minutes straight, Awake tells you once: it may be stuck in a loop.
 
+## Claude usage meter
+
+Claude Code reports your subscription's limits (5-hour and weekly) to its status line. **Agent Settings → Set Up Claude Usage Meter…** makes Awake that status line: it adds one entry to `~/.claude/settings.json` (a backup is saved next to it). If you already had a status line, it keeps showing, because Awake runs it for you.
+
+The numbers appear after Claude's next reply. Awake tells you when a limit passes 80% and 95%. `awake usage` prints them in the terminal. This works with Claude subscriptions (Pro, Max, Team); nothing leaves your Mac.
+
 ## Lid-closed mode
 
 A MacBook goes to sleep when you close its lid, whatever apps ask. **Keep Running With Lid Closed** changes that, but only while Awake is keeping the Mac awake (Keep Awake, a working agent, a hold or `awake run`). As soon as nothing needs it, or you quit Awake, closing the lid sleeps the Mac again.
@@ -124,6 +136,7 @@ awake wait --timeout 2h && say "agents done"   # exit 2 if still busy after 2 h
 awake hold backup 3h          # keep awake until released (or for 3 h at most)
 awake release backup
 
+awake usage                   # Claude 5-hour and weekly limits
 awake agents                  # watched names + detected agents with CPU use
 awake agents add my-agent
 awake agents off              # turn agent mode off (on to turn it back on)
@@ -162,6 +175,10 @@ Sources/main.swift       picks app or CLI mode
 Sources/App.swift        menu bar app: menu, settings, power assertion
 Sources/Processes.swift  finds agents and measures their CPU use
 Sources/LidMode.swift    lid-closed mode (pmset disablesleep)
+Sources/Sessions.swift   the session list and jumping to a terminal
+Sources/Usage.swift      Claude usage meter (`awake statusline`)
+Sources/Breaks.swift     break reminder
+Sources/Breathing.swift  box breathing
 Sources/KeyboardLock.swift  Clean Keyboard & Screen
 Sources/Updater.swift    update check and in-place install
 Sources/Notifier.swift   notifications

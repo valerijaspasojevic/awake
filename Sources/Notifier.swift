@@ -3,7 +3,14 @@ import Foundation
 import UserNotifications
 
 enum Notifier {
+    /// While paused (during box breathing), notifications wait and are shown afterwards (the last few).
+    static var paused = false {
+        didSet { if !paused { let q = queued; queued = []; q.forEach { post($0.0, $0.1) } } }
+    }
+    private static var queued: [(String, String)] = []
+
     static func post(_ title: String, _ body: String) {
+        if paused { queued.append((title, body)); if queued.count > 3 { queued.removeFirst() }; return }
         let center = UNUserNotificationCenter.current()
         center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
             guard granted else { return }

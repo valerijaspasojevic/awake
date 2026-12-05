@@ -4,7 +4,7 @@ import Foundation
 import IOKit.pwr_mgt
 
 enum CLI {
-    static let commands: Set<String> = ["help", "--help", "-h", "version", "--version", "status", "on", "off", "run", "wait", "hold", "release", "hook", "agents"]
+    static let commands: Set<String> = ["help", "--help", "-h", "version", "--version", "status", "on", "off", "run", "wait", "hold", "release", "hook", "agents", "usage", "statusline"]
 
     static let usage = """
     awake: keep your Mac awake while you (or your AI agents) work.
@@ -25,7 +25,9 @@ enum CLI {
       awake agents add|remove NAME... Change which process names count as agents
       awake agents reset              Back to the default list
       awake agents on|off             Turn agent mode on or off
+      awake usage [--json]            Claude usage limits (5-hour and weekly), as last reported by Claude Code
       awake hook start|end            For Claude Code hooks (reads the hook's JSON on stdin)
+      awake statusline                For Claude Code's status line (set up from the ☕ menu)
       awake version
 
     The screen may turn off while agents, holds and `run` keep the Mac awake (use --screen to keep it on).
@@ -60,6 +62,8 @@ enum CLI {
         case "run": return run(args)
         case "wait": return wait(args)
         case "hook": hook(args.first ?? ""); return 0   // never fail a hook
+        case "statusline": return Usage.statusline()
+        case "usage": return usage(json: args.contains("--json"))
 
         case "agents":
             switch args.first {
@@ -96,6 +100,22 @@ enum CLI {
         for h in s.holds { print("   Hold: \(h.name) (until \(formatTime(h.until)))") }
         print("   Agent mode: \(s.agentMode ? "on" : "off")\(s.agentMode ? agentSettings(s) : "")")
         for a in s.agents { print("   • \(a.name) (pid \(a.pid)): \(a.working ? "working" : "idle"), \(a.cpuPercent)% CPU") }
+        return 0
+    }
+
+    private static func usage(json: Bool) -> Int32 {
+        guard let u = Usage.read(), !u.isEmpty else {
+            if json { print("{}"); return 0 }
+            print("No Claude usage yet. Choose Agent Settings → Set Up Claude Usage Meter… in the ☕ menu; it shows after Claude's next reply.")
+            return 1
+        }
+        if json { print(String(decoding: try! Awake.encoder.encode(u), as: UTF8.self)); return 0 }
+        for (name, w) in [("5-hour", u.fiveHour), ("Weekly", u.sevenDay), ("Spend", u.spend)] {
+            guard let w else { continue }
+            print(name.padding(toLength: 7, withPad: " ", startingAt: 0) + Usage.bar(w.usedPercent)
+                  + String(format: " %3d%%", Int(w.usedPercent.rounded())) + "  resets " + Usage.resetText(w.resetsAt))
+        }
+        print("(as of \(formatTime(u.updated)))")
         return 0
     }
 

@@ -5,24 +5,31 @@ import Cocoa
 let out = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "demo-frames")
 try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
 
-let W: CGFloat = 560, H: CGFloat = 520, scale: CGFloat = 2
+let W: CGFloat = 560, H: CGFloat = 760, scale: CGFloat = 2
 let barH: CGFloat = 26, iconX: CGFloat = 200
 
-enum Row { case header(String), info(String), sep, item(String, check: Bool, key: String?, sub: Bool) }
+enum Row { case header(String), info(String), mono(String, Double), session(String, NSColor), sep, item(String, check: Bool, key: String?, sub: Bool) }
 
-struct State { let symbol: String; let caption: String; let rows: [Row] }
+struct State { let symbol: String; let caption: String; let rows: [Row]; var percent = "42%" }
 
-func menu(summary: String, detail: String?, lid: String?, keepAwake: Bool, lidOn: Bool) -> [Row] {
+func menu(summary: String, detail: String?, lid: String?, keepAwake: Bool, lidOn: Bool, sessions: [(String, NSColor)]) -> [Row] {
     var r: [Row] = [.header(summary)]
     if let detail { r.append(.info(detail)) }
     if let lid { r.append(.info(lid)) }
-    r += [.sep,
+    r.append(.sep)
+    if !sessions.isEmpty { r.append(.header("Sessions")); r += sessions.map { .session($0.0, $0.1) }; r.append(.sep) }
+    r += [.header("Claude Usage"), .mono("5-hour  42%  · resets 18:00", 42), .mono("Weekly  18%  · resets Tue 09:00", 18),
+          .item("Show Usage in Menu Bar", check: true, key: nil, sub: false),
+          .sep,
           .item("Keep Awake", check: keepAwake, key: "⌘ A", sub: false),
           .item("Keep Awake For", check: false, key: nil, sub: true),
           .item("Keep Running With Lid Closed", check: lidOn, key: nil, sub: false),
           .sep,
           .item("Stay Awake While Agents Work", check: true, key: nil, sub: false),
           .item("Agent Settings", check: false, key: nil, sub: true),
+          .sep,
+          .item("Break Reminder", check: true, key: nil, sub: true),
+          .item("Box Breathing", check: false, key: nil, sub: true),
           .sep,
           .item("Jiggle Mouse", check: false, key: "⌘ J", sub: false),
           .item("Clean Keyboard & Screen (2 min)", check: false, key: nil, sub: false),
@@ -35,11 +42,14 @@ func menu(summary: String, detail: String?, lid: String?, keepAwake: Bool, lidOn
 
 let states = [
     State(symbol: "cup.and.saucer", caption: "No agent working: your Mac sleeps normally",
-          rows: menu(summary: "Off: Mac sleeps normally", detail: "Watching for agents", lid: nil, keepAwake: false, lidOn: true)),
-    State(symbol: "cup.and.heat.waves.fill", caption: "Claude is working: the Mac stays awake, the screen can sleep",
-          rows: menu(summary: "1 agent working (claude)", detail: "Screen can turn off, Mac stays awake", lid: "Safe to close the lid", keepAwake: false, lidOn: true)),
+          rows: menu(summary: "Off: Mac sleeps normally", detail: "Watching for agents", lid: nil, keepAwake: false, lidOn: true,
+                     sessions: [("website — idle", .gray)])),
+    State(symbol: "cup.and.heat.waves.fill", caption: "Agents are working: the Mac stays awake, the screen can sleep",
+          rows: menu(summary: "2 agents working (claude, codex)", detail: "Screen can turn off, Mac stays awake", lid: "Safe to close the lid", keepAwake: false, lidOn: true,
+                     sessions: [("api — needs you · 2 min", .systemOrange), ("website — working · 14 min", .systemGreen), ("docs — working · 3 min", .systemGreen)])),
     State(symbol: "cup.and.saucer.fill", caption: "Keep Awake: the Mac and screen stay on",
-          rows: menu(summary: "Keeping awake", detail: nil, lid: "Safe to close the lid", keepAwake: true, lidOn: true)),
+          rows: menu(summary: "Keeping awake", detail: nil, lid: "Safe to close the lid", keepAwake: true, lidOn: true,
+                     sessions: [("website — working · 15 min", .systemGreen)])),
 ]
 
 func text(_ s: String, _ size: CGFloat, _ color: NSColor, weight: NSFont.Weight = .regular) -> NSAttributedString {
@@ -69,16 +79,18 @@ func render(_ st: State, open: Bool, to url: URL) {
     NSColor(white: 0.08, alpha: 0.55).setFill(); NSRect(x: 0, y: 0, width: W, height: barH).fill()
     if open {
         NSColor(white: 1, alpha: 0.22).setFill()
-        NSBezierPath(roundedRect: NSRect(x: iconX - 6, y: 3, width: 30, height: barH - 6), xRadius: 6, yRadius: 6).fill()
+        NSBezierPath(roundedRect: NSRect(x: iconX - 6, y: 3, width: 56, height: barH - 6), xRadius: 6, yRadius: 6).fill()
     }
     func flipped(_ img: NSImage, at p: NSPoint) {
         img.draw(in: NSRect(origin: p, size: img.size), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
     let cup = symbol(st.symbol, size: 14, color: .white)
     flipped(cup, at: NSPoint(x: iconX + 9 - cup.size.width / 2, y: barH / 2 - cup.size.height / 2))
+    NSAttributedString(string: st.percent, attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular), .foregroundColor: NSColor.white])
+        .draw(at: NSPoint(x: iconX + 20, y: 5))
     for (i, s) in ["wifi", "battery.75percent", "magnifyingglass"].enumerated() {
         let img = symbol(s, size: 13, color: NSColor(white: 1, alpha: 0.85))
-        flipped(img, at: NSPoint(x: iconX + 46 + CGFloat(i) * 34, y: barH / 2 - img.size.height / 2))
+        flipped(img, at: NSPoint(x: iconX + 70 + CGFloat(i) * 34, y: barH / 2 - img.size.height / 2))
     }
     let clock = text("Sat 9:41", 13, .white, weight: .medium)
     clock.draw(at: NSPoint(x: W - clock.size().width - 14, y: 5))
@@ -111,6 +123,15 @@ func render(_ st: State, open: Bool, to url: URL) {
                 text(s, 13, NSColor(white: 1, alpha: 0.55), weight: .semibold).draw(at: NSPoint(x: left, y: y + 3)); y += rowH
             case .info(let s):
                 text(s, 13, NSColor(white: 1, alpha: 0.42)).draw(at: NSPoint(x: left, y: y + 3)); y += rowH
+            case .mono(let s, let pct):
+                NSColor(white: 1, alpha: 0.18).setFill()
+                NSBezierPath(roundedRect: NSRect(x: left, y: y + 7, width: 64, height: 8), xRadius: 4, yRadius: 4).fill()
+                (pct >= 90 ? NSColor.systemRed : pct >= 70 ? .systemOrange : .systemGreen).setFill()
+                NSBezierPath(roundedRect: NSRect(x: left, y: y + 7, width: max(8, 64 * pct / 100), height: 8), xRadius: 4, yRadius: 4).fill()
+                text(s, 13, NSColor(white: 1, alpha: 0.42)).draw(at: NSPoint(x: left + 72, y: y + 3)); y += rowH
+            case .session(let s, let color):
+                color.setFill(); NSBezierPath(ovalIn: NSRect(x: left - 1, y: y + 7, width: 8, height: 8)).fill()
+                text(s, 13, .white).draw(at: NSPoint(x: left + 14, y: y + 3)); y += rowH
             case .item(let s, let check, let key, let sub):
                 if check { text("✓", 13, .white, weight: .semibold).draw(at: NSPoint(x: m.minX + 9, y: y + 3)) }
                 text(s, 13, .white).draw(at: NSPoint(x: left, y: y + 3))

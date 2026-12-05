@@ -14,6 +14,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private let tracker = AgentTracker()
     private let keyboardLock = KeyboardLock()
     private let updater = Updater()
+    private let breaks = BreakReminder()
+    private let breathing = BreathingSession()
+    private var sessions: [AgentSession] = []
+    private var usage: UsageSnapshot?
     private var assertionID: IOPMAssertionID = 0
     private var level: Level = .none
     private var holds: [String: Hold] = [:]
@@ -49,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     /// Whether we turned lid sleep off. Persisted, so a relaunch after a crash turns it back on.
     private var lidApplied: Bool { get { d.bool(forKey: "lidApplied") } set { d.set(newValue, forKey: "lidApplied") } }
     private var lidNote: String?
+    private var usageInBar: Bool { get { d.bool(forKey: "usageInBar") } set { d.set(newValue, forKey: "usageInBar") } }
     private var pauseWhenHot: Bool { get { d.bool(forKey: "pauseWhenHot") } set { d.set(newValue, forKey: "pauseWhenHot") } }
     private var watched: [String] { get { d.stringArray(forKey: "watched") ?? Awake.defaultAgents } set { d.set(newValue, forKey: "watched") } }
 
@@ -56,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         d.register(defaults: ["agentMode": true, "ignoreIdle": true, "pluggedInOnly": true, "maxHours": 12, "agentScreen": false,
-                              "pauseWhenHot": true, "autoUpdateCheck": true])
+                              "pauseWhenHot": true, "autoUpdateCheck": true, "usageInBar": true])
         UNUserNotificationCenter.current().delegate = self
         let menu = NSMenu(); menu.delegate = self
         statusItem.menu = menu
@@ -68,6 +73,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.update() }
         updater.onFound = { r in Notifier.post("Awake \(r.version) is available", "Choose Install Update in the ☕ menu.") }
         updater.start()
+        breaks.start()
+        breathing.onEnd = { [weak self] in self?.endBreathing() }
         tickTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in self?.tick() }
         tick()
     }
@@ -87,7 +94,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     private func tick() {
         agents = agentMode ? tracker.scan(watched: watched, ignoreIdle: ignoreIdle) : []
+        sessions = Sessions.list(agents: agents)
+        usage = Usage.read()
         watchCPU()
+        watchUsage()
         update()
     }
 
@@ -109,6 +119,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                               "It's using \(Int(a.cpuPercent))% CPU (pid \(a.pid)). If that's unexpected, it may be stuck in a loop.")
             }
         }
+    }
+
+    /// Notify once per window when Claude usage passes 80% and 95%.
+    private func watchUsage() {
+        guard let usage else { return }
+        var told = Set(d.stringArray(forKey: "usageAlerted") ?? [])
+        for (name, w) in [("5-hour", usage.fiveHour), ("weekly", usage.sevenDay), ("spend", usage.spend)] {
+            guard let w else { continue }
+            for level in [95.0, 80.0] where w.usedPercent >= level {
+                let key = "\(name)-\(Int(level))-\(Int(w.resetsAt.timeIntervalSince1970))"
+                if !told.contains(key) {
+                    told.insert(key)
+                    Notifier.post("Claude: \(Int(w.usedPercent.rounded()))% of your \(name) limit used", "It resets at \(Usage.resetText(w.resetsAt)).")
+                }
+                break   // only the highest level reached
+            }
+        }
+        d.set(Array(told.sorted().suffix(40)), forKey: "usageAlerted")
     }
 
     /// Tracks how long the Mac has been running hot. Returns true once it has been hot for `hotLimit`.
@@ -291,6 +319,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         statusItem.button?.image = NSImage(systemSymbolName: locked ? "keyboard.badge.ellipsis" : symbol, accessibilityDescription: "Awake")
             ?? NSImage(systemSymbolName: symbol, accessibilityDescription: "Awake")
         statusItem.button?.toolTip = locked ? "Awake: keyboard locked for cleaning" : "Awake: " + summary
+        if usageInBar, let w = usage?.fiveHour {
+            statusItem.length = NSStatusItem.variableLength
+            statusItem.button?.imagePosition = .imageLeading
+            statusItem.button?.attributedTitle = NSAttributedString(string: " \(Int(w.usedPercent.rounded()))%",
+                attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize - 1, weight: .regular)])
+        } else {
+            statusItem.button?.title = ""
+            statusItem.length = NSStatusItem.squareLength
+        }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -299,6 +336,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         if let detail, !detail.isEmpty { menu.addItem(label(detail)) }
         if let lidNote { menu.addItem(label(lidNote)) }
         menu.addItem(.separator())
+
+        // Sessions: one row per agent, click to jump to its terminal.
+        sessions = Sessions.list(agents: agents)
+        if !sessions.isEmpty {
+            menu.addItem(label("Sessions", bold: true))
+            for s in sessions {
+                let state: String, symbol: String, color: NSColor
+                switch s.state {
+                case .working: state = "working"; symbol = "circle.fill"; color = .systemGreen
+                case .needsYou: state = "needs you"; symbol = "exclamationmark.circle.fill"; color = .systemOrange
+                case .idle: state = "idle"; symbol = "circle"; color = .secondaryLabelColor
+                }
+                let when = s.since.map { " · \(formatAgo($0))" } ?? ""
+                let i = item("\(s.folder) — \(state)\(when)", #selector(revealSession(_:)), tag: Int(s.pid))
+                i.image = NSImage(systemSymbolName: symbol, accessibilityDescription: state)?
+                    .withSymbolConfiguration(.init(pointSize: 10, weight: .regular).applying(.init(paletteColors: [color])))
+                i.toolTip = [s.agent, "pid \(s.pid)", s.title, s.detail].compactMap { $0 }.joined(separator: " · ")
+                menu.addItem(i)
+            }
+            menu.addItem(.separator())
+        }
+
+        // Claude usage limits.
+        usage = Usage.read()
+        if let u = usage, !u.isEmpty {
+            menu.addItem(label("Claude Usage", bold: true))
+            for (name, w) in [("5-hour", u.fiveHour), ("Weekly", u.sevenDay), ("Spend", u.spend)] {
+                guard let w else { continue }
+                let i = label("\(name)  \(Int(w.usedPercent.rounded()))%  · resets \(Usage.resetText(w.resetsAt))")
+                i.image = usageBar(w.usedPercent)
+                menu.addItem(i)
+            }
+            menu.addItem(item("Show Usage in Menu Bar", #selector(toggleUsageInBar), on: usageInBar))
+            menu.addItem(.separator())
+        } else if Usage.isSetUp {
+            menu.addItem(label("Claude usage shows after Claude's next reply"))
+            menu.addItem(.separator())
+        }
 
         menu.addItem(item("Keep Awake", #selector(toggleAwake), on: manualOn && manualUntil == nil, key: "a"))
         let forMenu = NSMenu()
@@ -320,11 +395,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         s.addItem(submenu("Stop After", limit))
         s.addItem(.separator())
         s.addItem(item("Watched Agents…", #selector(editWatched)))
+        if !Usage.isSetUp { s.addItem(item("Set Up Claude Usage Meter…", #selector(setUpUsage))) }
         if !agents.isEmpty {
             s.addItem(.separator())
             for a in agents { s.addItem(label("\(a.name) (\(a.pid)): \(a.working ? "working" : "idle"), \(a.cpuPercent)% CPU")) }
         }
         menu.addItem(submenu("Agent Settings", s))
+        menu.addItem(.separator())
+
+        // Your own wellbeing: break reminder and box breathing.
+        let b = NSMenu()
+        b.addItem(item("Off", #selector(setBreak(_:)), on: breaks.minutes == 0, tag: 0))
+        for m in BreakReminder.choices { b.addItem(item("Every \(m) min of use", #selector(setBreak(_:)), on: breaks.minutes == m, tag: m)) }
+        if let st = breaks.status { b.addItem(.separator()); b.addItem(label(st)) }
+        menu.addItem(submenu("Break Reminder", b, on: breaks.minutes > 0))
+        let br = NSMenu()
+        for c in [4, 6, 8] {
+            let secs = c * 16
+            br.addItem(item("\(c) cycles · \(secs % 60 == 0 ? "\(secs / 60) min" : String(format: "%d:%02d", secs / 60, secs % 60))", #selector(startBreathing(_:)), tag: c))
+        }
+        br.addItem(.separator())
+        br.addItem(item("Silence Other Apps Too…", #selector(explainFocus), on: FocusShortcuts.available))
+        menu.addItem(submenu("Box Breathing", br))
         menu.addItem(.separator())
 
         menu.addItem(item("Jiggle Mouse", #selector(toggleJiggle), on: jiggleTimer != nil, key: "j"))
@@ -363,6 +455,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     @objc private func toggleIgnoreIdle() { ignoreIdle.toggle(); tick() }
     @objc private func togglePluggedIn() { pluggedInOnly.toggle(); update() }
     @objc private func togglePauseWhenHot() { pauseWhenHot.toggle(); update() }
+    /// A small capsule filled to `percent`: green, orange from 70%, red from 90%.
+    private func usageBar(_ percent: Double) -> NSImage {
+        NSImage(size: NSSize(width: 64, height: 8), flipped: false) { r in
+            NSColor.tertiaryLabelColor.setFill()
+            NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4).fill()
+            let p = max(0, min(100, percent))
+            (p >= 90 ? NSColor.systemRed : p >= 70 ? .systemOrange : .systemGreen).setFill()
+            if p > 0 { NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: max(8, r.width * p / 100), height: r.height), xRadius: 4, yRadius: 4).fill() }
+            return true
+        }
+    }
+
+    @objc private func toggleUsageInBar() { usageInBar.toggle(); refreshIcon() }
+    @objc private func setBreak(_ sender: NSMenuItem) { breaks.minutes = sender.tag }
+    @objc private func startBreathing(_ sender: NSMenuItem) {
+        guard !breathing.isRunning else { return }
+        Notifier.paused = true
+        FocusShortcuts.run(on: true)
+        breathing.start(cycles: sender.tag)
+    }
+
+    private func endBreathing() {
+        FocusShortcuts.run(on: false)
+        Notifier.paused = false
+    }
+
+    @objc private func explainFocus() {
+        let a = NSAlert()
+        a.messageText = FocusShortcuts.available ? "Other apps are silenced too" : "Silence other apps while you breathe"
+        a.informativeText = "Awake always holds its own notifications while you breathe. macOS doesn't let apps turn on Do Not Disturb, "
+            + "but Shortcuts can, and Awake runs two shortcuts if you make them:\n\n"
+            + "1. In the Shortcuts app, make a shortcut named \"\(FocusShortcuts.on)\" with the action Set Focus → Do Not Disturb → On.\n"
+            + "2. Make another named \"\(FocusShortcuts.off)\" with Set Focus → Do Not Disturb → Off.\n\n"
+            + (FocusShortcuts.available ? "Both are there, so breathing silences everything." : "Once both exist, breathing silences everything.")
+        a.addButton(withTitle: "OK")
+        if !FocusShortcuts.available { a.addButton(withTitle: "Open Shortcuts") }
+        NSApp.activate(ignoringOtherApps: true)
+        if a.runModal() == .alertSecondButtonReturn, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.shortcuts") {
+            NSWorkspace.shared.openApplication(at: url, configuration: .init())
+        }
+    }
+
+    @objc private func revealSession(_ sender: NSMenuItem) { Sessions.reveal(pid_t(sender.tag)) }
+
+    @objc private func setUpUsage() {
+        let a = NSAlert()
+        a.messageText = "Show your Claude usage limits?"
+        a.informativeText = "Claude Code reports your plan's 5-hour and weekly limits to its status line. Awake becomes that status line "
+            + "(in ~/.claude/settings.json, with a backup saved next to it) and shows the numbers in the ☕ menu.\n\n"
+            + "If you already have a status line, it keeps showing: Awake runs it for you.\n\n"
+            + "Works with Claude subscriptions (Pro, Max, Team). Nothing leaves your Mac."
+        a.addButton(withTitle: "Set Up"); a.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        guard a.runModal() == .alertFirstButtonReturn, let exe = Bundle.main.executablePath else { return }
+        if let err = Usage.setUp(executable: exe) { show("Couldn't set up the usage meter", err) }
+        else { show("Usage meter is set up", "Your limits appear in the ☕ menu after Claude's next reply. Claude Code sessions that were already open may need a restart.") }
+    }
     @objc private func setLimit(_ sender: NSMenuItem) { maxHours = sender.tag; update() }
     @objc private func openGitHub() { NSWorkspace.shared.open(Awake.repoURL) }
 
