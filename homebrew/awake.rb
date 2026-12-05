@@ -2,7 +2,7 @@
 # On each release: set version, and sha256 to the value `./build.sh --zip` prints.
 cask "awake" do
   version "1.2.0"
-  sha256 "SHA256_OF_AWAKE_ZIP"
+  sha256 "fda6230b862eaa55e17d7921a28f666863ef2de2adc622828d74e1e3caf88fb7"
 
   url "https://github.com/valerijaspasojevic/awake/releases/download/v#{version}/Awake.zip"
   name "Awake"
