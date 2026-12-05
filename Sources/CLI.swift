@@ -4,7 +4,7 @@ import Foundation
 import IOKit.pwr_mgt
 
 enum CLI {
-    static let commands: Set<String> = ["help", "--help", "-h", "version", "--version", "status", "on", "off", "run", "wait", "hold", "release", "hook", "agents", "usage", "statusline"]
+    static let commands: Set<String> = ["help", "--help", "-h", "version", "--version", "status", "on", "off", "run", "wait", "hold", "release", "hook", "agents", "usage", "statusline", "todo"]
 
     static let usage = """
     awake: keep your Mac awake while you (or your AI agents) work.
@@ -25,6 +25,11 @@ enum CLI {
       awake agents add|remove NAME... Change which process names count as agents
       awake agents reset              Back to the default list
       awake agents on|off             Turn agent mode on or off
+      awake todo [list] [--all] [--json]  Your to-do list (shared with the ☕ menu)
+      awake todo add TEXT...          Add a to-do (agents: this shows who added it, and in which project)
+      awake todo done|undo|rm ID...   Tick off, reopen or delete to-dos
+      awake todo clear                Remove completed to-dos
+      awake todo open                 Open the to-do window
       awake usage [--json]            Claude usage limits (5-hour and weekly), as last reported by Claude Code
       awake hook start|end            For Claude Code hooks (reads the hook's JSON on stdin)
       awake statusline                For Claude Code's status line (set up from the ☕ menu)
@@ -64,6 +69,7 @@ enum CLI {
         case "hook": hook(args.first ?? ""); return 0   // never fail a hook
         case "statusline": return Usage.statusline()
         case "usage": return usage(json: args.contains("--json"))
+        case "todo": return todo(args)
 
         case "agents":
             switch args.first {
@@ -101,6 +107,68 @@ enum CLI {
         print("   Agent mode: \(s.agentMode ? "on" : "off")\(s.agentMode ? agentSettings(s) : "")")
         for a in s.agents { print("   • \(a.name) (pid \(a.pid)): \(a.working ? "working" : "idle"), \(a.cpuPercent)% CPU") }
         return 0
+    }
+
+    private static func todo(_ args: [String]) -> Int32 {
+        var args = args
+        let sub = args.first.map { $0.hasPrefix("-") ? "list" : args.removeFirst() } ?? "list"
+        switch sub {
+        case "list", "ls":
+            let items = TodoStore.load()
+            if args.contains("--json") { print(String(decoding: try! Awake.encoder.encode(items), as: UTF8.self)); return 0 }
+            let open = items.filter { !$0.done }, done = items.filter(\.done)
+            print(open.isEmpty ? "Nothing to do." : "To-do (\(open.count) open):")
+            for t in open { print(todoLine(t)) }
+            if args.contains("--all") { if !done.isEmpty { print("Completed:") }; for t in done { print(todoLine(t)) } }
+            else if !done.isEmpty { print("(\(done.count) completed: awake todo list --all)") }
+            return 0
+        case "add":
+            var source: String?
+            if let i = args.firstIndex(of: "--from"), i + 1 < args.count { source = args[i + 1]; args.removeSubrange(i...(i + 1)) }
+            let text = args.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return fail("Usage: awake todo add TEXT...") }
+            // Run by an agent? Then show which one, and the project it's working in.
+            if source == nil { source = callingAgent() }
+            let project = source == nil ? nil : (FileManager.default.currentDirectoryPath as NSString).lastPathComponent
+            let t = TodoStore.add(text, source: source, project: project)
+            print("Added #\(t.id): \(t.text)")
+            return 0
+        case "done", "undo", "rm", "remove", "delete":
+            let ids = args.compactMap { Int($0.hasPrefix("#") ? String($0.dropFirst()) : $0) }
+            guard !ids.isEmpty else { return fail("Usage: awake todo \(sub) ID...") }
+            let known = Set(TodoStore.load().map(\.id))
+            for id in ids {
+                guard known.contains(id) else { _ = fail("No to-do #\(id)."); continue }
+                if sub == "done" || sub == "undo" { TodoStore.setDone(id, sub == "done") } else { TodoStore.remove(id) }
+            }
+            return ids.allSatisfy(known.contains) ? 0 : 1
+        case "clear":
+            TodoStore.clearDone(); return 0
+        case "open":
+            return send(Command(action: "todo-open")) != nil ? 0 : fail(noApp)
+        default:
+            return fail("Usage: awake todo [list|add TEXT|done ID|undo ID|rm ID|clear]")
+        }
+    }
+
+    private static func todoLine(_ t: Todo) -> String {
+        var meta: [String] = []
+        if let s = t.source { meta.append(s + (t.project.map { " · \($0)" } ?? "")) }
+        let ago = Date().timeIntervalSince(t.created)
+        meta.append(ago < 60 ? "just now" : formatDuration(ago) + " ago")
+        return "  \(t.done ? "✓" : "○") #\(t.id)  \(t.text)  (\(meta.joined(separator: ", ")))"
+    }
+
+    /// The watched agent this command runs under (e.g. "claude"), if any.
+    private static func callingAgent() -> String? {
+        let watched = Set((Status.read()?.watched ?? Awake.defaultAgents).map { $0.lowercased() })
+        var pid = getppid(), hops = 0
+        while pid > 1, hops < 32 {
+            if let n = Procs.names(pid, comm: "").first(where: { watched.contains($0.lowercased()) }) { return n.lowercased() }
+            guard let p = Procs.parent(of: pid) else { break }
+            pid = p; hops += 1
+        }
+        return nil
     }
 
     private static func usage(json: Bool) -> Int32 {

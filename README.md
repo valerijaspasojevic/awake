@@ -24,9 +24,10 @@ You start Claude Code, Codex or another agent on a big task, walk away, and your
 - **Safety limits**: by default, agent mode only runs while you're plugged in, stops after 12 hours, and pauses if the Mac runs hot.
 - **Sessions** lists every running agent with its project and status (working, needs you, idle). Click one to jump to its terminal.
 - The **Claude usage meter** shows your 5-hour and weekly limits, in the menu and next to the ☕.
+- A **to-do list** you share with your agents: they add what they need from you (a review, a decision), and it shows who asked and in which project.
 - A **command-line tool** (`awake`) lets scripts and agents control it.
 
-It also does the classic jobs: **Keep Awake** on demand or for a set time, an optional **Jiggle Mouse** that keeps chat apps showing you as *Active*, **Clean Keyboard & Screen** for wiping your Mac, and two things for you: a **Break Reminder** and **Box Breathing**.
+It also does the classic jobs: **Keep Awake** on demand or for a set time, an optional **Jiggle Mouse** that keeps chat apps showing you as *Active*, **Clean Keyboard & Screen** for wiping your Mac, and things for you: a **To-Do** list, a **Break Reminder** and **Box Breathing**.
 
 ## Install
 
@@ -59,6 +60,7 @@ Optional, from the ☕ menu:
 | **Agent Settings** | Keep Screen On · Ignore Idle Agents · Only When Plugged In · Pause When Mac Runs Hot · Stop After (4–24 h or no limit) · Watched Agents. |
 | **Sessions** | The row says how many agents need you, are working or are idle. Its submenu has one line per agent: project folder, status, for how long, and CPU use. Click one to bring its terminal to the front (in Terminal and iTerm2 it also selects the right tab). |
 | **Claude Usage** | The row shows your 5-hour usage; its submenu has the 5-hour and weekly limits with when they reset, and *Show in Menu Bar* (see [below](#claude-usage-meter)). |
+| **To-Do** (⌘T) | Your to-do list in a small window in the middle of the screen: type and press Return to add, click the circle to tick off. Items your agents add show which agent and project they came from (see [below](#to-do-list)). |
 | **Break Reminder** | After 30, 45, 60 or 90 minutes of typing, clicking or scrolling, a gentle nudge to stand up. Five minutes away counts as a break and starts the count again. |
 | **Box Breathing** | A calm full-screen exercise: breathe in 4 s, hold 4 s, out 4 s, hold 4 s, for 4, 6 or 8 cycles, with a timer. Awake's notifications wait until you're done. To silence other apps too, make two shortcuts (Awake shows how): *Awake Focus On* and *Awake Focus Off*, which turn Do Not Disturb on and off. Esc or **Done** stops it. |
 | **Jiggle Mouse** | When you've been idle for ~25 s, nudges the pointer 1 px and back. Needs Accessibility permission (macOS asks the first time). |
@@ -102,6 +104,20 @@ Each hook takes a few milliseconds. If Claude Code crashes, the hold ends with i
 - If the Mac has been **running hot** for 10 minutes (macOS reports its thermal state as serious or critical), Awake tells you, and agents and holds stop keeping it awake so it can cool down and sleep. Turn off **Agent Settings → Pause When Mac Runs Hot** to only get the notification. *Keep Awake* and `awake run` stay on, because you asked for them.
 - If one agent keeps more than **2 CPU cores** busy for 30 minutes straight, Awake tells you once: it may be stuck in a loop.
 
+## To-do list
+
+<p align="center"><img src="icon/todo.png" width="360" alt="The Awake to-do window: items added by claude and codex show a chip with the agent and project"></p>
+
+You add to-dos in the window (☕ → **To-Do**, or `awake todo open`). Your agents add them from the command line, and Awake notes which agent and which project each one came from:
+
+```sh
+awake todo add "Review the migration before merging"   # run by an agent: shows "claude · api"
+awake todo                                              # list open to-dos
+awake todo done 3                                       # tick one off (also: undo, rm, clear)
+```
+
+To make your agents use it, click **Copy agent instructions** at the bottom of the window and paste the text into your `CLAUDE.md` or `AGENTS.md`. It tells them to add a to-do whenever they leave something for you to do. The list is a plain JSON file in `~/Library/Application Support/Awake/`, and nothing leaves your Mac.
+
 ## Claude usage meter
 
 Claude Code reports your subscription's limits (5-hour and weekly) to its status line. **Claude Usage → Set Up Usage Meter…** makes Awake that status line: it adds one entry to `~/.claude/settings.json` (a backup is saved next to it). If you already had a status line, it keeps showing, because Awake runs it for you.
@@ -136,6 +152,8 @@ awake wait --timeout 2h && say "agents done"   # exit 2 if still busy after 2 h
 awake hold backup 3h          # keep awake until released (or for 3 h at most)
 awake release backup
 
+awake todo add "Check the deploy"   # add to your to-do list (agents too)
+awake todo                    # open to-dos; awake todo done 3 ticks one off
 awake usage                   # Claude 5-hour and weekly limits
 awake agents                  # watched names + detected agents with CPU use
 awake agents add my-agent
@@ -177,6 +195,8 @@ Sources/Processes.swift  finds agents and measures their CPU use
 Sources/LidMode.swift    lid-closed mode (pmset disablesleep)
 Sources/Sessions.swift   the session list and jumping to a terminal
 Sources/Usage.swift      Claude usage meter (`awake statusline`)
+Sources/Todos.swift      the to-do list (shared by app and CLI)
+Sources/TodoPanel.swift  the to-do window
 Sources/Breaks.swift     break reminder
 Sources/Breathing.swift  box breathing
 Sources/KeyboardLock.swift  Clean Keyboard & Screen

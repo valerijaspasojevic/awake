@@ -5,7 +5,7 @@ import Cocoa
 let out = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "demo-frames")
 try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
 
-let W: CGFloat = 860, H: CGFloat = 640, scale: CGFloat = 2
+let W: CGFloat = 860, H: CGFloat = 660, scale: CGFloat = 2
 let barH: CGFloat = 26, iconX: CGFloat = 190
 
 enum Row { case header(String), info(String), mono(String, Double), session(String, NSColor), sep, item(String, check: Bool, key: String?, sub: Bool) }
@@ -26,6 +26,7 @@ func menu(summary: String, detail: String?, lid: String?, keepAwake: Bool, lidOn
           .item(sessions, check: false, key: nil, sub: true),
           .item("Claude Usage · 5h 42%", check: false, key: nil, sub: true),
           .sep,
+          .item("To-Do · 2 open", check: false, key: "⌘ T", sub: false),
           .item("Break Reminder", check: true, key: nil, sub: true),
           .item("Box Breathing", check: false, key: nil, sub: true),
           .sep,

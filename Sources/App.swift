@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private let updater = Updater()
     private let breaks = BreakReminder()
     private let breathing = BreathingSession()
+    private let todos = TodoPopover()
     private var sessions: [AgentSession] = []
     private var usage: UsageSnapshot?
     private var assertionID: IOPMAssertionID = 0
@@ -277,6 +278,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             holds[c.name ?? "task"] = Hold(until: now.addingTimeInterval(Double(minutes) * 60), pid: c.pid)
         case "release":
             holds[c.name ?? "task"] = nil
+        case "todo-open":
+            showTodos()
         case "notify":
             Notifier.post(c.name ?? "Awake", c.values?.first ?? "")
         case "agent-mode":
@@ -362,7 +365,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         menu.addItem(usageMenuItem())
         menu.addItem(.separator())
 
-        // Your own wellbeing: break reminder and box breathing.
+        // For you: to-dos (yours and your agents'), break reminder and box breathing.
+        let openTodos = TodoStore.load().filter { !$0.done }.count
+        menu.addItem(item(openTodos == 0 ? "To-Do" : "To-Do · \(openTodos) open", #selector(showTodos), key: "t"))
         let b = NSMenu()
         b.addItem(item("Off", #selector(setBreak(_:)), on: breaks.minutes == 0, tag: 0))
         for m in BreakReminder.choices { b.addItem(item("Every \(m) min of use", #selector(setBreak(_:)), on: breaks.minutes == m, tag: m)) }
@@ -519,6 +524,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         if a.runModal() == .alertSecondButtonReturn, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.shortcuts") {
             NSWorkspace.shared.openApplication(at: url, configuration: .init())
         }
+    }
+
+    @objc private func showTodos() {
+        // Let the menu close first, then open the popover under the ☕.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let button = self.statusItem.button else { return }
+            self.todos.show(from: button) { [weak self] in self?.copyTodoInstructions() }
+        }
+    }
+
+    /// Puts a short "add your to-dos for me here" instruction for CLAUDE.md / AGENTS.md on the clipboard.
+    private func copyTodoInstructions() {
+        let installed = ["/usr/local/bin/awake", "/opt/homebrew/bin/awake"].contains { FileManager.default.fileExists(atPath: $0) }
+        let command = installed ? "awake" : "'\(Bundle.main.executablePath ?? "awake")'"
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(TodoStore.agentInstructions(command: command), forType: .string)
     }
 
     @objc private func revealSession(_ sender: NSMenuItem) { Sessions.reveal(pid_t(sender.tag)) }
