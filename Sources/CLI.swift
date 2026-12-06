@@ -1,10 +1,10 @@
 // The `awake` command-line tool. Same binary as the app; talks to the running app via
 // distributed notifications and reads its status file. `awake run` works even without the app.
-import Foundation
+import AppKit
 import IOKit.pwr_mgt
 
 enum CLI {
-    static let commands: Set<String> = ["help", "--help", "-h", "version", "--version", "status", "on", "off", "run", "wait", "hold", "release", "hook", "agents", "usage", "statusline", "todo", "note", "stats"]
+    static let commands: Set<String> = ["help", "--help", "-h", "version", "--version", "status", "on", "off", "run", "wait", "hold", "release", "hook", "agents", "usage", "statusline", "todo", "note", "stats", "map"]
 
     static let usage = """
     awake: keep your Mac awake while you (or your AI agents) work.
@@ -33,6 +33,7 @@ enum CLI {
       awake note [add TEXT | -]       Show the scratchpad, or add a line to it (- reads stdin)
       awake note clear|open           Empty the scratchpad, or open its window
       awake stats [--json]            How many agent sessions you've run: this week, weekly average, all time
+      awake map [DAYS] [--browser|--no-open]    Open the Agent Map: what your agents did, by project, in your browser
       awake usage [--json]            Claude usage limits (5-hour and weekly), as last reported by Claude Code
       awake hook start|end            For Claude Code hooks (reads the hook's JSON on stdin)
       awake statusline                For Claude Code's status line (set up from the Awake menu)
@@ -69,11 +70,24 @@ enum CLI {
 
         case "run": return run(args)
         case "wait": return wait(args)
-        case "hook": hook(args.first ?? ""); return 0   // never fail a hook
+        case "hook": Accounts.rememberCurrent(); hook(args.first ?? ""); return 0   // never fail a hook
         case "statusline": return Usage.statusline()
         case "usage": return usage(json: args.contains("--json"))
         case "todo": return todo(args)
         case "note": return note(args)
+        case "map":
+            let days = args.first.flatMap(Double.init)
+            // Plain `awake map`: the app's window (it builds the map itself).
+            if days == nil, !args.contains("--no-open"), !args.contains("--browser"), send(Command(action: "map-open")) != nil {
+                print("Opening the Agent Map in Awake…"); return 0
+            }
+            do {
+                let r = try AgentMap.build(days: days)
+                print("Agent Map: \(r.sessions) sessions, \(r.steps) steps\(days.map { " from the last \(Int($0)) days" } ?? "").")
+                print(r.url.path)
+                if !args.contains("--no-open") { NSWorkspace.shared.open(r.url) }
+                return 0
+            } catch { return fail(error.localizedDescription) }
         case "stats":
             let s = AgentStats.load().summary()
             if args.contains("--json") {
@@ -84,7 +98,7 @@ enum CLI {
                 print("This week       \(s.thisWeek)")
                 print("Weekly average  " + String(format: "%.1f", s.weeklyAverage))
                 print("All time        \(s.total)" + (s.since.map { "  (since \(AgentStats.sinceText($0)))" } ?? ""))
-                for (name, n) in s.byAgent { print("  \(name)  \(n)") }
+                for (name, n) in s.byAgent { print("  \(AgentStats.display(name))  \(n)") }
                 print("Last 12 weeks   " + s.lastWeeks.map(String.init).joined(separator: " "))
             }
             return 0
@@ -148,6 +162,7 @@ enum CLI {
             // Run by an agent? Then show which one, and the project it's working in.
             if source == nil { source = callingAgent() }
             let project = source == nil ? nil : (FileManager.default.currentDirectoryPath as NSString).lastPathComponent
+            if !Inbox.canWriteStore { return viaInbox(InboxItem(action: "todo-add", text: text, source: source, project: project), "Added") }
             let t = TodoStore.add(text, source: source, project: project)
             print("Added #\(t.id): \(t.text)")
             return 0
@@ -155,7 +170,12 @@ enum CLI {
             let ids = args.compactMap { Int($0.hasPrefix("#") ? String($0.dropFirst()) : $0) }
             guard !ids.isEmpty else { return fail("Usage: awake todo \(sub) ID...") }
             let known = Set(TodoStore.load().map(\.id))
+            let direct = Inbox.canWriteStore
             for id in ids {
+                if !direct, known.contains(id) {
+                    _ = viaInbox(InboxItem(action: sub == "done" ? "todo-done" : sub == "undo" ? "todo-undo" : "todo-rm", id: id), "#\(id)")
+                    continue
+                }
                 guard known.contains(id) else { _ = fail("No to-do #\(id)."); continue }
                 if sub == "done" || sub == "undo" { TodoStore.setDone(id, sub == "done") } else { TodoStore.remove(id) }
             }
@@ -187,6 +207,7 @@ enum CLI {
                     .trimmingCharacters(in: .newlines)
             }
             guard !text.isEmpty else { return fail("Nothing to add.") }
+            if !Inbox.canWriteStore { return viaInbox(InboxItem(action: "note-add", text: text), "Added to the scratchpad") }
             ScratchStore.append(text)
             print("Added to the scratchpad (\(ScratchStore.expiryText(ScratchStore.load()))).")
             return 0
@@ -197,6 +218,17 @@ enum CLI {
         default:
             return fail("Usage: awake note [add TEXT | add - | clear | open]")
         }
+    }
+
+    /// In a sandbox that can't write Awake's files: leave the change for the app to make.
+    private static func viaInbox(_ item: InboxItem, _ what: String) -> Int32 {
+        guard Inbox.drop(item) else {
+            return fail("Can't write to Awake's files from here (a sandbox?). Run this command outside the sandbox, or with escalated permissions.")
+        }
+        let running = !NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").isEmpty
+        print(running ? "\(what) (sent to the Awake app: this sandbox can't write its files directly)."
+                      : "\(what) (queued: it appears when the Awake app is next running).")
+        return 0
     }
 
     private static func todoLine(_ t: Todo) -> String {
@@ -220,18 +252,28 @@ enum CLI {
     }
 
     private static func usage(json: Bool) -> Int32 {
-        guard let u = Usage.read(), !u.isEmpty else {
+        let all = Usage.readAll()
+        guard !all.isEmpty else {
             if json { print("{}"); return 0 }
             print("No Claude usage yet. Choose Claude Usage → Set Up Usage Meter… in the Awake menu; it shows after Claude's next reply.")
             return 1
         }
-        if json { print(String(decoding: try! Awake.encoder.encode(u), as: UTF8.self)); return 0 }
-        for (name, w) in [("5-hour", u.fiveHour), ("Weekly", u.sevenDay), ("Spend", u.spend)] {
-            guard let w else { continue }
-            print(name.padding(toLength: 7, withPad: " ", startingAt: 0) + Usage.bar(w.usedPercent)
-                  + String(format: " %3d%%", Int(w.usedPercent.rounded())) + "  resets " + Usage.resetText(w.resetsAt))
+        if json {
+            // One account: its numbers, as before. Several: an object per account name.
+            if all.count == 1 { print(String(decoding: try! Awake.encoder.encode(all[0].usage), as: UTF8.self)); return 0 }
+            var obj: [String: UsageSnapshot] = [:]
+            for (a, u) in all { obj[a.name] = u }
+            print(String(decoding: try! Awake.encoder.encode(obj), as: UTF8.self)); return 0
         }
-        print("(as of \(formatTime(u.updated)))")
+        for (n, (a, u)) in all.enumerated() {
+            if all.count > 1 { print((n > 0 ? "\n" : "") + a.name) }
+            for (name, w) in [("5-hour", u.fiveHour), ("Weekly", u.sevenDay), ("Spend", u.spend)] {
+                guard let w else { continue }
+                print(name.padding(toLength: 7, withPad: " ", startingAt: 0) + Usage.bar(w.usedPercent)
+                      + String(format: " %3d%%", Int(w.usedPercent.rounded())) + "  resets " + Usage.resetText(w.resetsAt))
+            }
+            print("(as of \(formatTime(u.updated)))")
+        }
         return 0
     }
 

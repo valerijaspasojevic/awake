@@ -52,12 +52,27 @@ enum TodoStore {
     static func clearDone() { modify { $0.removeAll(where: \.done) } }
 
     /// "Add the agent's to-dos here" text for CLAUDE.md / AGENTS.md.
-    static func agentInstructions(command: String) -> String {
+    static func agentInstructions(command: String = Awake.cliCommand) -> String {
         """
         ## To-dos for me
         When you leave something for me to do yourself (a review, a decision, a manual step, a follow-up), add it to my to-do list:
             \(command) todo add "Short, specific description"
         See the list with `\(command) todo list`, and mark items you finished with `\(command) todo done ID`.
+        \(Awake.sandboxNote)
         """
     }
+}
+
+extension Awake {
+    /// How agents should call Awake: `awake` when it's on the PATH, the app's own binary otherwise.
+    static var cliCommand: String {
+        let installed = ["/usr/local/bin/awake", "/opt/homebrew/bin/awake"].contains { FileManager.default.fileExists(atPath: $0) }
+        return installed ? "awake" : "'\(Bundle.main.executablePath ?? "awake")'"
+    }
+
+    static let sandboxNote = """
+        These commands work from a sandbox too (Codex, for example): when the sandbox won't let them write Awake's files, \
+        they hand the change to the Awake app, which makes it within a few seconds. Only if a command says it couldn't, \
+        run it again with escalated permissions (outside the sandbox).
+        """
 }

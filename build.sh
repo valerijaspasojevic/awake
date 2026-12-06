@@ -18,7 +18,7 @@ for s in 16 32 128 256 512; do
   sips -z $((s*2)) $((s*2)) icon/app-icon.png --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
 done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/Awake.icns"
-for f in icon/holo-foil.png icon/paper-sheet.png icon/paper-ball.png icon/pond.jpg icon/koi/*.png(N) icon/crumple/*.png(N) icon/menu/*.png(N) icon/doodles/*.png(N); do [ -f "$f" ] && cp "$f" "$APP/Contents/Resources/"; done; true
+for f in icon/holo-foil.png icon/paper-sheet.png icon/paper-ball.png icon/pond.jpg icon/koi/*.png(N) icon/crumple/*.png(N) icon/menu/*.png(N) icon/doodles/*.png(N) web/agent-map.html; do [ -f "$f" ] && cp "$f" "$APP/Contents/Resources/"; done; true
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -28,8 +28,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>Awake</string>
   <key>CFBundleIconFile</key><string>Awake</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.5.1</string>
-  <key>CFBundleVersion</key><string>8</string>
+  <key>CFBundleShortVersionString</key><string>1.6.0</string>
+  <key>CFBundleVersion</key><string>9</string>
   <key>NSHumanReadableCopyright</key><string>MIT License</string>
   <key>LSUIElement</key><true/>
   <key>NSAppleEventsUsageDescription</key><string>Awake selects an agent's tab in Terminal or iTerm2 when you click its session in the menu.</string>

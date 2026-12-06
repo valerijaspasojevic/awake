@@ -55,20 +55,23 @@ Optional, from the Awake menu:
 
 | Item | What it does |
 |---|---|
-| **Keep Awake** / **Keep Awake For…** | Mac and screen stay on, indefinitely or for 30 min to 8 h. |
+| **Keep Awake** (⌃⌥A) / **Keep Awake For…** | Mac and screen stay on, indefinitely or for 30 min to 8 h. |
 | **Keep Running With Lid Closed** | MacBooks only. While Awake keeps the Mac awake, closing the lid doesn't put it to sleep (see [below](#lid-closed-mode)). |
 | **Stay Awake While Agents Work** | Agent mode (see below). |
 | **Agent Settings** | Keep Screen On · Ignore Idle Agents · Only When Plugged In · Pause When Mac Runs Hot · Stop After (4–24 h or no limit) · Watched Agents. |
-| **Sessions** | The row says how many agents need you, are working or are idle. Its submenu has one line per agent: project folder, status, for how long, and CPU use. Click one to bring its terminal to the front (in Terminal and iTerm2 it also selects the right tab). |
-| **Claude Usage** | The row shows your 5-hour usage; its submenu has the 5-hour and weekly limits with when they reset, and *Show in Menu Bar* (see [below](#claude-usage-meter)). |
+| **Sessions** | The row says how many agents need you, are working or are idle. Its submenu has one line per agent: project folder, status, for how long, and CPU use. Click one to bring its terminal to the front (in Terminal and iTerm2 it also selects the right tab). With several Claude accounts, each line says which one. |
+| **Agent Usage** | The row shows your 5-hour usage; its submenu has the 5-hour and weekly limits of each Claude account and of Codex, with when they reset, and what the menu bar shows (see [below](#agent-usage)). |
 | **Agent Stats** | How many agent sessions you've run this week, your weekly average and the all-time total, with a small chart of the last 12 weeks (see [below](#agent-stats)). |
-| **To-Do** (⌘T) | Your to-do list on a sheet of notepad paper in the middle of the screen: type and press Return to add, click the circle to tick it off with a pen. Items your agents add type themselves in and show which agent and project they came from (see [below](#to-do-list)). |
-| **Scratchpad** (⌘N) | A sheet for quick notes you don't need to keep: a phone number, a command, a shopping list. It clears itself after an hour, a day or a week (or never), and **throw away** crumples it up and tosses it in the Trash (see [below](#scratchpad)). |
+| **Agent Map** (⌃⌥M) | A zoomable map of everything your agents did, grouped by project, in its own window (see [below](#agent-map)). |
+| **To-Do** (⌃⌥T) | Your to-do list on a sheet of notepad paper in the middle of the screen: type and press Return to add, click the circle to tick it off with a pen. Items your agents add type themselves in and show which agent and project they came from (see [below](#to-do-list)). |
+| **Scratchpad** (⌃⌥N) | A sheet for quick notes you don't need to keep: a phone number, a command, a shopping list. It clears itself after an hour, a day or a week (or never), and **throw away** crumples it up and tosses it in the Trash (see [below](#scratchpad)). |
 | **Break Reminder** | After 30, 45, 60 or 90 minutes of typing, clicking or scrolling, a gentle nudge to stand up. Five minutes away counts as a break and starts the count again. |
 | **Box Breathing** | A calm full-screen exercise over an illustrated koi pond: breathe in 4 s, hold 4 s, out 4 s, hold 4 s, for 4, 6 or 8 cycles, with a timer. The light on the water and the koi move while you breathe and rest while you hold. Awake's notifications wait until you're done. To silence other apps too, make two shortcuts (Awake shows how): *Awake Focus On* and *Awake Focus Off*, which turn Do Not Disturb on and off. Esc or **Done** stops it. |
-| **Jiggle Mouse** | When you've been idle for ~25 s, nudges the pointer 1 px and back. Needs Accessibility permission (macOS asks the first time). |
+| **Jiggle Mouse** (⌃⌥J) | When you've been idle for ~25 s, nudges the pointer 1 px and back. Needs Accessibility permission (macOS asks the first time). |
 | **Clean Keyboard & Screen** | Turns every screen black (smudges show up best on black) and ignores every key, including media and brightness keys, for up to 2 minutes, so you can wipe both. Clicks on the black screens go nowhere. Click **Done** in the floating window or **Stop Cleaning** in the Awake menu, or press **⌃⌥⌘U**. Needs Accessibility permission. |
 | **Check for Updates…** | Shows what's new and installs the update in place. Awake also checks once a day and tells you when there's a new version; turn that off in the update window. |
+
+The shortcuts work from any app, without opening the menu. If another app already uses one, that app keeps it.
 
 The koi in the menu bar shows what's happening:
 
@@ -109,7 +112,17 @@ Each hook takes a few milliseconds. If Claude Code crashes, the hold ends with i
 
 ## Agent stats
 
-**Agent Stats** in the menu counts your agent sessions: this week, your weekly average and all time, per agent, with a chart of the last 12 weeks. The first time, Awake counts the sessions already in your agents' own history (Claude Code's `~/.claude/projects` and Codex's `~/.codex/sessions`); from then on it counts every agent it sees start. `awake stats` prints the same numbers (`--json` for scripts). The counts stay in `~/Library/Application Support/Awake/agent-stats.json`, and nothing leaves your Mac.
+**Agent Stats** in the menu counts your agent sessions: this week, your weekly average and all time, per agent, with a chart of the last 12 weeks. The first time, Awake counts the sessions already in your agents' own history (Claude Code's `~/.claude/projects` and Codex's `~/.codex/sessions`); from then on it counts every agent it sees start. With several Claude accounts, each is counted on its own line, named after its team or *Personal*. `awake stats` prints the same numbers (`--json` for scripts). The counts stay in `~/Library/Application Support/Awake/agent-stats.json`, and nothing leaves your Mac.
+
+## Agent map
+
+**Agent Map** (⌃⌥M, or `awake map`) reads the history of every Claude Code account and of Claude Cowork and draws what your agents did as a map, on black: each project is a cluster, each session a branch, each finished piece of work a dot (edits in amber, errors in red). Zoom and drag around it, click anything to read what the agent did, filter by period and account, or jump to your five most recent projects with keys 1–5.
+
+Projects are the folders the agents actually worked in, not just where they were started: a session started in your home folder that edited files in `~/code/shop` counts toward *shop*. The map opens in its own window (⌘R rebuilds it, F is full screen); `awake map --browser` makes the same page for your browser. It's built on your Mac from files already there, and nothing leaves it.
+
+## Claude accounts
+
+If you use more than one Claude account (for example one for work, started with `CLAUDE_CONFIG_DIR=~/.claude-work`), Awake finds them all: `~/.claude`, every `~/.claude-*` folder, and any other folder Claude Code runs from once it has used Awake's status line or hooks. Each is named after its login: the team's name, or *Personal*. Usage, sessions, stats and the map cover all of them.
 
 ## To-do list
 
@@ -123,7 +136,9 @@ awake todo                                              # list open to-dos
 awake todo done 3                                       # tick one off (also: undo, rm, clear)
 ```
 
-To make your agents use it, click **copy instructions** at the bottom of the window and paste the text into your `CLAUDE.md` or `AGENTS.md`. It tells them to add a to-do whenever they leave something for you to do. The list is a plain JSON file in `~/Library/Application Support/Awake/`, and nothing leaves your Mac.
+To make your agents use it, click **copy instructions** at the bottom of the window and paste the text into your `CLAUDE.md` or `AGENTS.md`. It tells them to add a to-do whenever they leave something for you to do.
+
+Sandboxed agents can use it too. Codex, for example, may only write inside the project it works on; when `awake todo` can't write Awake's files, it hands the change to the running app through a private folder in `/tmp`, and the app makes it within a couple of seconds. The list is a plain JSON file in `~/Library/Application Support/Awake/`, and nothing leaves your Mac.
 
 ## Scratchpad
 
@@ -133,7 +148,7 @@ For things you need for a moment and then never again: a phone number, a command
 
 - It **clears itself**: click **keep 1 day** at the bottom to switch between 1 hour, 1 day, 1 week and keep until you clear it.
 - **throw away** crumples the page into a ball and throws it into the Trash in your Dock. Closing the window folds the sheet away.
-- Agents and scripts can use it too: `awake note add "…"` adds a line, `echo … | awake note add -` reads it from stdin, `awake note` prints it, `awake note clear` empties it.
+- Agents and scripts can use it too: `awake note add "…"` adds a line, `echo … | awake note add -` reads it from stdin, `awake note` prints it, `awake note clear` empties it. Click **for agents** at the bottom to copy an instruction for your `CLAUDE.md` or `AGENTS.md`: agents then put anything you'll want to copy (a command, a reply to send, a link) on the scratchpad. Like the to-do list, it works from a sandbox.
 
 ## Box breathing
 
@@ -141,11 +156,14 @@ For things you need for a moment and then never again: a phone number, a command
 
 **Box Breathing** fills the screen with a koi pond. The orb grows as you breathe in and shrinks as you breathe out. The light on the water and the koi move while you breathe and come to rest while you hold, so the pond breathes with you.
 
-## Claude usage meter
+## Agent usage
 
-Claude Code reports your subscription's limits (5-hour and weekly) to its status line. **Claude Usage → Set Up Usage Meter…** makes Awake that status line: it adds one entry to `~/.claude/settings.json` (a backup is saved next to it). If you already had a status line, it keeps showing, because Awake runs it for you.
+**Agent Usage** shows the 5-hour and weekly limits of each Claude account and of Codex. Limits belong to the account, so they include what you used in the Claude and Codex apps too. Awake tells you when a limit passes 80% and 95%, and the menu bar can show Claude's, Codex's or whichever is highest.
 
-The numbers appear after Claude's next reply. Awake tells you when a limit passes 80% and 95%. `awake usage` prints them in the terminal. This works with Claude subscriptions (Pro, Max, Team); nothing leaves your Mac.
+- **Claude**: Claude Code reports your subscription's limits to its status line. **Set Up Usage Meter…** makes Awake that status line: it adds one entry to that account's `settings.json` (a backup is saved next to it). If you already had a status line, it keeps showing, because Awake runs it for you. The numbers update with each Claude Code reply.
+- **Codex**: if the Codex CLI is installed and signed in, Awake asks it for the limits every 5 minutes (`codex app-server`, read-only, with Codex's own login).
+
+`awake usage` prints Claude's numbers in the terminal. This works with subscriptions (Pro, Max, Team, Plus…).
 
 ## Lid-closed mode
 
@@ -179,7 +197,8 @@ awake todo add "Check the deploy"   # add to your to-do list (agents too)
 awake todo                    # open to-dos; awake todo done 3 ticks one off
 awake note add "+44 20 7946 0000"   # add a line to the scratchpad (awake note prints it)
 awake stats                   # agent sessions: this week, weekly average, all time
-awake usage                   # Claude 5-hour and weekly limits
+awake usage                   # Claude 5-hour and weekly limits, per account
+awake map                     # open the Agent Map (--browser for a page in your browser)
 awake agents                  # watched names + detected agents with CPU use
 awake agents add my-agent
 awake agents off              # turn agent mode off (on to turn it back on)
@@ -199,6 +218,7 @@ awake agents off              # turn agent mode off (on to turn it back on)
 
 - Keeping awake is a macOS power assertion: `PreventUserIdleSystemSleep` (Mac on, screen may sleep) or `PreventUserIdleDisplaySleep` (screen stays on). Quitting Awake releases it immediately.
 - Agent detection reads the process list and CPU time with public APIs (`libproc`, `sysctl`) for your own user's processes only. Nothing about them leaves your Mac.
+- The Agent Map, stats, usage, to-dos and scratchpad are files in `~/Library/Application Support/Awake/`, made from files already on your Mac. Codex's limits come from the Codex CLI, which asks OpenAI with your own Codex login, as Codex itself does.
 - The update check asks GitHub's API for the latest release, at most once a day, sending nothing but Awake's version. An update is installed only after checking that the download is Awake, at the expected version, with an intact signature.
 - The `awake` command is the same program as the app. It sends commands to the running app as local notifications and reads its status from `~/Library/Application Support/Awake/status.json`.
 

@@ -20,7 +20,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private let scratch = ScratchWindow()
     private var scratchTimer: Timer?
     private var sessions: [AgentSession] = []
-    private var usage: UsageSnapshot?
+    private var usage: UsageSnapshot?          // the account used most recently: what the menu bar shows
+    private var usages: [(account: ClaudeAccount, usage: UsageSnapshot)] = []
+    private var codexUsage: UsageSnapshot?
+    private var codexRefreshing = false
+    /// What the menu bar's number is: "claude" (the account used last), "codex", or "all" (the highest).
+    private var usageBarSource: String { get { d.string(forKey: "usageBarSource") ?? "claude" } set { d.set(newValue, forKey: "usageBarSource") } }
     private var assertionID: IOPMAssertionID = 0
     private var level: Level = .none
     private var holds: [String: Hold] = [:]
@@ -31,6 +36,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private var summary = ""
     private var detail: String?
     private var tickTimer: Timer?
+    private var inboxTimer: Timer?
+    private var hotKeys: HotKeys?
+    private let mapWindow = MapWindow()
     private var jiggleTimer: Timer?
     private var lastCommandID: String?
     private var hotSince: Date?             // when the Mac started running hot (thermal state serious or worse)
@@ -84,6 +92,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         Notifier.refresh()
         breathing.onEnd = { [weak self] in self?.endBreathing() }
         tickTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in self?.tick() }
+        // ⌃⌥ + the menu's letters, from any app.
+        let keys = HotKeys()
+        for (letter, action) in [("a", #selector(toggleAwake)), ("t", #selector(showTodos)), ("n", #selector(showScratchpad)),
+                                 ("j", #selector(toggleJiggle)), ("m", #selector(openAgentMap))] as [(Character, Selector)] {
+            keys.register(letter) { [weak self] in _ = self?.perform(action) }
+        }
+        hotKeys = keys
+        // Changes that sandboxed agents left for the app (see Inbox).
+        Inbox.drain()
+        inboxTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in Inbox.drain() }
         tick()
     }
 
@@ -102,9 +120,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     private func tick() {
         agents = agentMode ? tracker.scan(watched: watched, ignoreIdle: ignoreIdle) : []
-        if agentMode, stats.record(agents.map { ($0.pid, $0.name) }) { stats.save() }
         sessions = Sessions.list(agents: agents)
-        usage = Usage.read()
+        let accountOf = Dictionary(sessions.map { ($0.pid, $0.account) }, uniquingKeysWith: { a, _ in a })
+        if agentMode, stats.record(agents.map { ($0.pid, $0.name, AgentStats.label($0.name, account: accountOf[$0.pid] ?? nil)) }) { stats.save() }
+        readUsage()
+        refreshCodexUsage()
         watchCPU()
         watchUsage()
         update()
@@ -130,22 +150,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
     }
 
-    /// Notify once per window when Claude usage passes 80% and 95%.
+    private func readUsage() {
+        usages = Usage.readAll()
+        codexUsage = CodexUsage.read()
+        let claude = usages.max { $0.usage.updated < $1.usage.updated }?.usage
+        switch usageBarSource {
+        case "codex": usage = codexUsage
+        case "all": usage = ([claude, codexUsage].compactMap { $0 }).max { ($0.fiveHour?.usedPercent ?? -1) < ($1.fiveHour?.usedPercent ?? -1) }
+        default: usage = claude
+        }
+    }
+
+    /// Codex's limits come from asking Codex (see CodexUsage), every 5 minutes, off the main thread.
+    private func refreshCodexUsage(ifOlderThan age: TimeInterval = 300) {
+        guard !codexRefreshing, CodexUsage.isSignedIn else { return }
+        if let u = codexUsage ?? CodexUsage.read(), Date().timeIntervalSince(u.updated) < age { return }
+        codexRefreshing = true
+        DispatchQueue.global(qos: .utility).async {
+            CodexUsage.refresh()
+            DispatchQueue.main.async { self.codexRefreshing = false; self.readUsage(); self.watchUsage(); self.update() }
+        }
+    }
+
+    /// Notify once per window when Claude usage passes 80% and 95%, for each account.
     private func watchUsage() {
-        guard let usage else { return }
         var told = Set(d.stringArray(forKey: "usageAlerted") ?? [])
-        for (name, w) in [("5-hour", usage.fiveHour), ("weekly", usage.sevenDay), ("spend", usage.spend)] {
-            guard let w else { continue }
-            for level in [95.0, 80.0] where w.usedPercent >= level {
-                let key = "\(name)-\(Int(level))-\(Int(w.resetsAt.timeIntervalSince1970))"
-                if !told.contains(key) {
-                    told.insert(key)
-                    Notifier.post("Claude: \(Int(w.usedPercent.rounded()))% of your \(name) limit used", "It resets at \(Usage.resetText(w.resetsAt)).")
+        let several = usages.count > 1
+        var meters: [(key: String, who: String, usage: UsageSnapshot)] =
+            usages.map { (account, u) in (account.key, several ? "Claude (\(account.name))" : "Claude", u) }
+        if let c = codexUsage { meters.append(("codex", "Codex", c)) }
+        for (key, who, u) in meters {
+            for (name, w) in [("5-hour", u.fiveHour), ("weekly", u.sevenDay), ("spend", u.spend)] {
+                guard let w else { continue }
+                for level in [95.0, 80.0] where w.usedPercent >= level {
+                    let id = "\(key)\(name)-\(Int(level))-\(Int(w.resetsAt.timeIntervalSince1970))"
+                    if !told.contains(id) {
+                        told.insert(id)
+                        Notifier.post("\(who): \(Int(w.usedPercent.rounded()))% of your \(name) limit used", "It resets at \(Usage.resetText(w.resetsAt)).")
+                    }
+                    break   // only the highest level reached
                 }
-                break   // only the highest level reached
             }
         }
-        d.set(Array(told.sorted().suffix(40)), forKey: "usageAlerted")
+        d.set(Array(told.sorted().suffix(60)), forKey: "usageAlerted")
     }
 
     /// Tracks how long the Mac has been running hot. Returns true once it has been hot for `hotLimit`.
@@ -290,6 +337,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             showTodos()
         case "note-open":
             showScratchpad()
+        case "map-open":
+            openAgentMap()
         case "notify":
             Notifier.post(c.name ?? "Awake", c.values?.first ?? "")
         case "agent-mode":
@@ -388,6 +437,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         if let i = sessionsMenuItem() { menu.addItem(i) }
         menu.addItem(usageMenuItem())
         menu.addItem(statsMenuItem())
+        menu.addItem(item("Agent Map", #selector(openAgentMap), key: "m"))
         menu.addItem(.separator())
 
         // For you: to-dos (yours and your agents'), break reminder and box breathing.
@@ -432,6 +482,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private func item(_ title: String, _ action: Selector, on: Bool = false, tag: Int = 0, key: String = "") -> NSMenuItem {
         let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
         i.target = self; i.tag = tag; i.state = on ? .on : .off
+        if !key.isEmpty { i.keyEquivalentModifierMask = HotKeys.modifiers }   // global shortcuts: ⌃⌥ + key
         return i
     }
     private func submenu(_ title: String, _ sub: NSMenu, on: Bool = false) -> NSMenuItem {
@@ -467,7 +518,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
         if s.byAgent.count > 1 {
             sub.addItem(.separator())
-            for (name, n) in s.byAgent { sub.addItem(label("\(name)  \(n)")) }
+            for (name, n) in s.byAgent { sub.addItem(label("\(AgentStats.display(name))  \(n)")) }
         }
         sub.addItem(.separator())
         sub.addItem(label("Counted from your Claude Code and Codex history,"))
@@ -504,6 +555,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         sessions = Sessions.list(agents: agents)
         guard !sessions.isEmpty else { return nil }
         let sub = NSMenu()
+        let severalAccounts = Set(sessions.compactMap { $0.account?.name }).count > 1
         for s in sessions {
             let state: String, dot: String, color: NSColor
             switch s.state {
@@ -513,6 +565,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             }
             let cpu = agents.first { $0.pid == s.pid }.map { " · \(Int($0.cpuPercent.rounded()))% CPU" } ?? ""
             let text = "\(s.folder) — \(state)" + (s.since.map { " · \(formatAgo($0))" } ?? "") + cpu
+                + (severalAccounts ? (s.account.map { " · \($0.name)" } ?? "") : "")
             let i = item(text, #selector(revealSession(_:)), tag: Int(s.pid))
             // The dot is part of the text, so rows line up with the rest of the menu.
             let title = NSMutableAttributedString(string: dot + "  ", attributes: [.foregroundColor: color, .font: NSFont.menuFont(ofSize: 0)])
@@ -538,30 +591,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         return row
     }
 
-    /// "Claude Usage · 5h 42%" with the bars, reset times and settings in a submenu (or the setup, if not set up yet).
+    /// "Agent Usage · 5h 42%": the limits of every Claude account and of Codex, a section each, in a submenu,
+    /// with the setup for a Claude account that isn't set up yet. The limits belong to the account, so they include
+    /// what the Claude and Codex apps used too.
     private func usageMenuItem() -> NSMenuItem {
-        usage = Usage.read()
-        let sub = NSMenu()
-        var title = "Claude Usage"
-        if let u = usage, !u.isEmpty {
+        readUsage()
+        refreshCodexUsage(ifOlderThan: 60)
+        let accounts = Accounts.all(), sub = NSMenu()
+        let codex = CodexUsage.isAvailable
+        let sections = accounts.count + (codex ? 1 : 0), several = sections > 1
+        var title = "Agent Usage", short: [String] = []
+
+        func show(_ u: UsageSnapshot, as name: String) {
             if let w = u.fiveHour ?? u.sevenDay ?? u.spend {
-                title += " · \(u.fiveHour != nil ? "5h" : u.sevenDay != nil ? "week" : "spend") \(Int(w.usedPercent.rounded()))%"
+                let what = u.fiveHour != nil ? "5h" : u.sevenDay != nil ? "week" : "spend"
+                short.append(several ? "\(name) \(Int(w.usedPercent.rounded()))%" : "\(what) \(Int(w.usedPercent.rounded()))%")
             }
-            for (name, w) in [("5-hour", u.fiveHour), ("Weekly", u.sevenDay), ("Spend", u.spend)] {
+            for (label, w) in [("5-hour", u.fiveHour), ("Weekly", u.sevenDay), ("Spend", u.spend)] {
                 guard let w else { continue }
-                let i = label("\(name)  \(Int(w.usedPercent.rounded()))%  · resets \(Usage.resetText(w.resetsAt))")
+                let i = self.label("\(label)  \(Int(w.usedPercent.rounded()))%  · resets \(Usage.resetText(w.resetsAt))")
                 i.image = usageBar(w.usedPercent)
                 sub.addItem(i)
             }
-            sub.addItem(label("Updated \(formatAgo(u.updated))\(formatAgo(u.updated) == "just now" ? "" : " ago")"))
-            sub.addItem(.separator())
-            sub.addItem(item("Show in Menu Bar", #selector(toggleUsageInBar), on: usageInBar))
-        } else if Usage.isSetUp {
-            sub.addItem(label("Shows after Claude's next reply"))
-        } else {
-            sub.addItem(item("Set Up Usage Meter…", #selector(setUpUsage)))
+            if u.isEmpty { sub.addItem(self.label("Nothing used yet")) }
+            sub.addItem(self.label("Updated \(formatAgo(u.updated))\(formatAgo(u.updated) == "just now" ? "" : " ago")"))
         }
+
+        for (n, account) in accounts.enumerated() {
+            let u = usages.first { $0.account == account }?.usage
+            if n > 0 { sub.addItem(.separator()) }
+            sub.addItem(label(accounts.count > 1 ? "Claude · \(account.name)" : "Claude", bold: true))
+            if let u { show(u, as: accounts.count > 1 ? account.name : "Claude") }
+            else if Usage.isSetUp(account) { sub.addItem(label("Shows after Claude Code's next reply")) }
+            else { sub.addItem(item(accounts.count > 1 ? "Set Up Usage Meter for \(account.name)…" : "Set Up Usage Meter…", #selector(setUpUsage(_:)), tag: n)) }
+        }
+        if codex {
+            sub.addItem(.separator())
+            let plan = codexUsage?.plan.map { " · \($0.capitalized)" } ?? ""
+            sub.addItem(label("Codex\(plan)", bold: true))
+            if let u = codexUsage { show(u, as: "Codex") } else { sub.addItem(label("Asking Codex…")) }
+        }
+        if !short.isEmpty { title += " · " + short.joined(separator: " · ") }
+        if usages.contains(where: { _ in true }) || codexUsage != nil {
+            sub.addItem(.separator())
+            sub.addItem(label("Menu Bar Shows", bold: true))
+            sub.addItem(item("Nothing", #selector(setUsageBarSource(_:)), on: !usageInBar))
+            var choices: [(String, String)] = [("claude", accounts.count > 1 ? "Claude (the account used last)" : "Claude")]
+            if codex { choices += [("codex", "Codex"), ("all", "Whichever Is Highest")] }
+            for (key, name) in choices {
+                let i = item(name, #selector(setUsageBarSource(_:)), on: usageInBar && usageBarSource == key)
+                i.representedObject = key
+                sub.addItem(i)
+            }
+        }
+        sub.addItem(label("Limits are per account: they include the Claude and Codex apps"))
         return submenu(title, sub)
+    }
+
+    @objc private func setUsageBarSource(_ sender: NSMenuItem) {
+        if let key = sender.representedObject as? String { usageBarSource = key; usageInBar = true } else { usageInBar = false }
+        readUsage(); refreshIcon()
     }
 
     @objc private func toggleUsageInBar() { usageInBar.toggle(); refreshIcon() }
@@ -630,25 +719,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     /// Puts a short "add your to-dos for me here" instruction for CLAUDE.md / AGENTS.md on the clipboard.
     private func copyTodoInstructions() {
-        let installed = ["/usr/local/bin/awake", "/opt/homebrew/bin/awake"].contains { FileManager.default.fileExists(atPath: $0) }
-        let command = installed ? "awake" : "'\(Bundle.main.executablePath ?? "awake")'"
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(TodoStore.agentInstructions(command: command), forType: .string)
+        NSPasteboard.general.setString(TodoStore.agentInstructions(), forType: .string)
     }
 
     @objc private func revealSession(_ sender: NSMenuItem) { Sessions.reveal(pid_t(sender.tag)) }
 
-    @objc private func setUpUsage() {
+    /// Reads every session (a few seconds), writes the page and opens it in your browser.
+    @objc private func openAgentMap() {
+        mapWindow.onError = { [weak self] in self?.show("Couldn't build the Agent Map", $0) }
+        mapWindow.show()
+    }
+
+    @objc private func setUpUsage(_ sender: NSMenuItem) {
+        let accounts = Accounts.all()
+        guard accounts.indices.contains(sender.tag) else { return }
+        let account = accounts[sender.tag]
         let a = NSAlert()
-        a.messageText = "Show your Claude usage limits?"
+        a.messageText = accounts.count > 1 ? "Show the usage limits of your \(account.name) Claude account?" : "Show your Claude usage limits?"
         a.informativeText = "Claude Code reports your plan's 5-hour and weekly limits to its status line. Awake becomes that status line "
-            + "(in ~/.claude/settings.json, with a backup saved next to it) and shows the numbers in the Awake menu.\n\n"
+            + "(in \(account.settingsShown), with a backup saved next to it) and shows the numbers in the Awake menu.\n\n"
             + "If you already have a status line, it keeps showing: Awake runs it for you.\n\n"
             + "Works with Claude subscriptions (Pro, Max, Team). Nothing leaves your Mac."
         a.addButton(withTitle: "Set Up"); a.addButton(withTitle: "Cancel")
         NSApp.activate(ignoringOtherApps: true)
         guard a.runModal() == .alertFirstButtonReturn, let exe = Bundle.main.executablePath else { return }
-        if let err = Usage.setUp(executable: exe) { show("Couldn't set up the usage meter", err) }
+        if let err = Usage.setUp(account, executable: exe) { show("Couldn't set up the usage meter", err) }
         else { show("Usage meter is set up", "Your limits appear in the Awake menu after Claude's next reply. Claude Code sessions that were already open may need a restart.") }
     }
     @objc private func setLimit(_ sender: NSMenuItem) { maxHours = sender.tag; update() }

@@ -1,6 +1,6 @@
 // The list of running agent sessions: project folder, what each is doing, and a way to jump to its terminal.
-// Claude Code (2.1+) writes ~/.claude/sessions/<pid>.json with its status (busy, waiting, idle); for other agents
-// Awake uses its own working/idle detection.
+// Claude Code (2.1+) writes <account>/sessions/<pid>.json with its status (busy, waiting, idle), for every account
+// (~/.claude, ~/.claude-work, ...); for other agents Awake uses its own working/idle detection.
 import Cocoa
 
 struct AgentSession {
@@ -12,6 +12,7 @@ struct AgentSession {
     let state: State
     let detail: String?      // what it's waiting for, when known
     let since: Date?         // when it entered this state
+    var account: ClaudeAccount? = nil   // which Claude account it runs under, when known
 }
 
 enum Sessions {
@@ -22,7 +23,8 @@ enum Sessions {
 
     static func list(agents: [AgentTracker.Agent]) -> [AgentSession] {
         var out: [pid_t: AgentSession] = [:]
-        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/sessions")
+        for account in Accounts.all() {
+        let dir = account.dir.appendingPathComponent("sessions")
         for url in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
         where url.pathExtension == "json" {
             guard let data = try? Data(contentsOf: url), let f = try? JSONDecoder().decode(ClaudeFile.self, from: data),
@@ -36,7 +38,8 @@ enum Sessions {
             }
             out[f.pid] = AgentSession(pid: f.pid, agent: "claude", folder: folderName(f.cwd ?? Procs.cwd(f.pid)),
                                       title: f.name?.isEmpty == false ? f.name : nil, state: state,
-                                      detail: f.waitingFor, since: f.statusUpdatedAt.map(date))
+                                      detail: f.waitingFor, since: f.statusUpdatedAt.map(date), account: account)
+        }
         }
         for a in agents where out[a.pid] == nil {
             out[a.pid] = AgentSession(pid: a.pid, agent: a.name, folder: folderName(Procs.cwd(a.pid)), title: nil,

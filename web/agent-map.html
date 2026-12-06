@@ -1,0 +1,818 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Agent Map</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg: #0b0a08; --cream: #efe6d2; --dim: rgba(239,230,210,.55); --faint: rgba(239,230,210,.16); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--cream); overflow: hidden;
+    font: 12px/1.45 ui-monospace, "SF Mono", Menlo, monospace; -webkit-font-smoothing: antialiased; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+  #fx { pointer-events: none; }
+  .hud { position: fixed; letter-spacing: .08em; text-transform: uppercase; pointer-events: none; }
+  #brand { top: 22px; left: 28px; font-size: 17px; font-weight: 600; letter-spacing: .04em; }
+  #brand small { font-weight: 400; opacity: .55; margin-left: 14px; font-size: 12px; letter-spacing: .1em; }
+  #counts { top: 26px; right: 28px; font-size: 12px; opacity: .75; text-align: right; }
+  #hints { bottom: 24px; left: 50%; transform: translateX(-50%); font-size: 10.5px; opacity: .45; transition: opacity 1.5s; white-space: nowrap; }
+  #hints.gone { opacity: 0; }
+  button.chip { all: unset; cursor: pointer; pointer-events: auto; border: 1px solid var(--faint); padding: 4px 9px; border-radius: 3px;
+    letter-spacing: .1em; font-size: 10.5px; text-transform: uppercase; color: var(--cream); background: rgba(11,10,8,.6); }
+  button.chip:hover { border-color: var(--dim); }
+
+  #filters { position: fixed; top: 60px; left: 28px; display: flex; gap: 6px; align-items: center; }
+  #filters .sep { width: 14px; }
+  #filters button.chip { padding: 3px 8px; opacity: .55; }
+  #filters button.chip.on { opacity: 1; border-color: var(--cream); }
+  #recent { position: fixed; top: 104px; left: 28px; display: flex; flex-direction: column; gap: 6px; width: 280px; }
+  #recent .card { cursor: pointer; border-left: 2px solid var(--faint); padding: 3px 0 3px 10px; opacity: .8; }
+  #recent .card:hover { opacity: 1; border-left-color: var(--cream); }
+  #recent .card b { display: block; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #recent .card span { font-size: 10.5px; opacity: .6; }
+  #recent h3 { margin: 0 0 2px; font-size: 10px; font-weight: 400; letter-spacing: .16em; opacity: .45; }
+  #search { width: 150px; background: transparent; border: none; border-bottom: 1px solid var(--faint); color: var(--cream);
+    font: inherit; font-size: 11px; letter-spacing: .06em; padding: 3px 2px; outline: none; transition: width .25s; }
+  #search:focus { width: 260px; border-bottom-color: var(--dim); }
+  #search::placeholder { color: var(--cream); opacity: .4; text-transform: uppercase; letter-spacing: .12em; font-size: 10.5px; }
+  #list { position: fixed; top: 104px; left: 28px; width: 300px; max-height: calc(100vh - 160px); overflow: auto; display: none;
+    background: rgba(11,10,8,.9); border: 1px solid var(--faint); padding: 10px 0; border-radius: 3px; }
+  #list.on { display: block; }
+  #list div { padding: 5px 14px; cursor: pointer; }
+  #list div:hover { background: rgba(239,230,210,.07); }
+  #list b { font-weight: 500; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #list span { opacity: .5; font-size: 10.5px; }
+  #panel { position: fixed; top: 0; right: 0; bottom: 0; width: 400px; padding: 70px 26px 26px; overflow: auto;
+    background: linear-gradient(90deg, rgba(11,10,8,.0), rgba(11,10,8,.94) 8%); transform: translateX(100%); transition: transform .35s ease; }
+  #panel.on { transform: none; }
+  #panel h2 { font-size: 10.5px; letter-spacing: .16em; text-transform: uppercase; opacity: .5; font-weight: 400; margin: 22px 0 8px; }
+  #panel h1 { font: 500 19px/1.3 ui-serif, "New York", Georgia, serif; margin: 0 0 6px; letter-spacing: 0; }
+  #panel .meta { opacity: .55; font-size: 11px; }
+  #panel p, #panel pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
+  #panel pre { font: inherit; opacity: .8; background: rgba(239,230,210,.04); border-left: 1px solid var(--faint); padding: 8px 10px; }
+  #panel .row { padding: 4px 0; cursor: pointer; display: flex; gap: 10px; }
+  #panel .row:hover { color: #fff; }
+  #panel .row em { font-style: normal; opacity: .4; min-width: 26px; }
+  #panel .bar { font-size: 11px; display: grid; grid-template-columns: 70px 1fr 40px; gap: 8px; opacity: .85; }
+  #panel .err { color: #ff8a6a; }
+  #panel .sum p { margin: 0 0 2px; opacity: .92; }
+  #panel .sum p.li { padding-left: 14px; text-indent: -10px; }
+  #panel .sum p.li::before { content: "· "; opacity: .6; }
+  #panel .sum b { font-weight: 600; color: #fff; }
+  #panel .sum .gap { height: 8px; }
+  #panel .asked { opacity: .5; font-size: 11px; }
+  #close { position: absolute; top: 22px; right: 26px; }
+  #tip { position: fixed; pointer-events: none; padding: 5px 9px; background: rgba(11,10,8,.92); border: 1px solid var(--faint);
+    border-radius: 3px; font-size: 11px; max-width: 360px; display: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #empty { position: fixed; inset: 0; display: none; place-items: center; text-align: center; opacity: .6; letter-spacing: .1em; text-transform: uppercase; }
+</style>
+</head>
+<body>
+<canvas id="base"></canvas>
+<canvas id="fx"></canvas>
+<div class="hud" id="brand">+AGENT MAP<small id="sub"></small></div>
+<div class="hud" id="counts"></div>
+<div id="filters"><span id="fBy"></span><span class="sep"></span><span id="fPeriod"></span><span class="sep"></span><span id="fAcc"></span><span class="sep"></span>
+  <input id="search" placeholder="Search" autocomplete="off" spellcheck="false"></div>
+<div id="recent"></div>
+<div id="list"></div>
+<div class="hud" id="hints">Pinch or scroll to zoom · drag to move · click anything to read it · F full screen</div>
+<aside id="panel"><button class="chip" id="close">Close</button><div id="pbody"></div></aside>
+<div id="tip"></div>
+<div id="empty">No agent sessions in this period</div>
+<script>
+"use strict";
+const DATA = /*__DATA__*/null;
+
+// ---------- palette ----------
+const KIND = {
+  run:   { c: "#efe6d2", name: "Commands" },
+  edit:  { c: "#f3c27e", name: "Edits" },
+  read:  { c: "#a89f8c", name: "Reading" },
+  web:   { c: "#9fc3d4", name: "Web" },
+  agent: { c: "#ffffff", name: "Subagents" },
+  ask:   { c: "#d4b3ef", name: "Questions" },
+  tool:  { c: "#bcd49a", name: "Connectors" },
+  other: { c: "#7d776a", name: "Other" },
+};
+const ERR = "#ff7a59", CREAM = "239,230,210";
+const ACC_COLORS = ["#efe6d2", "#e9a27a", "#b9a3e3", "#8fc7b0", "#e3d27a"];
+const ACC_LABEL = S => S.accountLabel || S.account;
+const ACCOUNT_COLOR = a => a === "Both" ? "#ffffff" : ACC_COLORS[Math.max(0, (DATA.accounts || []).indexOf(a)) % ACC_COLORS.length];
+
+// ---------- small helpers ----------
+function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function hash(x, y) { let h = Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
+function vnoise(x, y) { const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+  const s = t => t * t * (3 - 2 * t), a = hash(xi, yi), b = hash(xi + 1, yi), c = hash(xi, yi + 1), d = hash(xi + 1, yi + 1);
+  return a + (b - a) * s(xf) + (c - a) * s(yf) + (a - b - c + d) * s(xf) * s(yf); }
+const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const fmtDate = iso => { if (!iso) return ""; const d = new Date(iso); return d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) + " " + d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }); };
+const fmtDur = ms => { const m = Math.round(ms / 60000); return m < 60 ? m + " min" : Math.floor(m / 60) + " h " + (m % 60) + " min"; };
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+// ---------- layout: every session a neuron ----------
+const nodes = [];          // { x, y, r, type, s, parent, data, kind, label }
+const sessions = [];       // per session: soma node, bounds, paths, pulse lines
+function addNode(n) { n.i = nodes.length; nodes.push(n); return n; }
+
+function bursts(steps) {   // consecutive steps of a kind make one twig cluster, up to 7
+  const out = []; let cur = null;
+  for (const s of steps) { if (!cur || cur.k !== s.k || cur.items.length >= 7) { cur = { k: s.k, items: [] }; out.push(cur); } cur.items.push(s); }
+  return out;
+}
+
+function buildSession(S, si) {
+  const R = rng(si * 7919 + 17);
+  const L = { nodes: [], edges: [], decor: [], lines: [] };
+  const local = (n) => { L.nodes.push(n); return n; };
+  const soma = local({ x: 0, y: 0, r: 22 + Math.min(46, Math.sqrt(S.steps || 1) * 0.9), type: "session", data: S, label: S.title, kind: "session" });
+  const K = S.prompts.length;
+  const L0 = 130 + Math.min(150, K * 2.5);
+  const edge = (a, b, w, cls, bend = 0.14) => {
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, dx = b.x - a.x, dy = b.y - a.y;
+    const k = (R() * 2 - 1) * bend;
+    L.edges.push({ a, b, w, cls, cx: mx - dy * k, cy: my + dx * k });
+  };
+  const dendrites = (n, count, len, w) => {   // decorative fine branching around a cell body
+    for (let d = 0; d < count; d++) {
+      let a = R() * Math.PI * 2, x = n.x + Math.cos(a) * n.r * .8, y = n.y + Math.sin(a) * n.r * .8, l = len * (.6 + R() * .7);
+      const grow = (x, y, a, l, w, depth) => {
+        const x2 = x + Math.cos(a) * l, y2 = y + Math.sin(a) * l;
+        L.decor.push({ x, y, x2, y2, cx: (x + x2) / 2 + (R() - .5) * l * .5, cy: (y + y2) / 2 + (R() - .5) * l * .5, w });
+        if (depth < 3) { const n2 = 1 + (R() < .6 ? 1 : 0); for (let b = 0; b < n2 + 1; b++) grow(x2, y2, a + (R() - .5) * 1.4, l * (.55 + R() * .2), w * .6, depth + 1); }
+      };
+      grow(x, y, a, l, w, 0);
+    }
+  };
+  dendrites(soma, 9, 46, 1.6);
+
+  const grow = (from, theta, groups, sp, depth, line) => {
+    let prev = from, seed = R() * 10;
+    groups.forEach((g, j) => {
+      const dir = theta + 0.3 * Math.sin(j * 0.7 + seed) * (depth ? 1.3 : 1);
+      const fork = { x: prev.x + Math.cos(dir) * sp, y: prev.y + Math.sin(dir) * sp, r: 0, type: "fork" };
+      edge(prev, fork, Math.max(0.55, (depth ? 1.1 : 2.1) - j * 0.06), "axon", 0.12);
+      line.push(fork);
+      const side = j % 2 ? 1 : -1, twig = dir + side * (0.7 + R() * 0.35), n = g.items.length;
+      g.items.forEach((st, m) => {
+        const a = twig + (m - (n - 1) / 2) * 0.3 + (R() - .5) * 0.12;
+        const d = (20 + (m % 3) * 8 + R() * 6) * (depth ? 0.8 : 1);
+        const isSub = !!st.sub;
+        const sn = local({ x: fork.x + Math.cos(a) * d, y: fork.y + Math.sin(a) * d, r: isSub ? 7 : 2.7, type: isSub ? "agent" : "step",
+          data: st, label: st.l, kind: st.err ? "err" : st.k, parent: from });
+        edge(fork, sn, isSub ? 1.0 : 0.65, "twig", 0.25);
+        if (isSub) {
+          dendrites(sn, 4, 16, 0.8);
+          const subLine = [sn];
+          grow(sn, a, bursts(st.sub.steps), sp * 0.62, depth + 1, subLine);
+          L.lines.push(subLine);
+        }
+      });
+      prev = fork;
+    });
+  };
+
+  // One finished piece of work: a bead on its own axon, its steps growing on outward from it.
+  const completion = (p, k, hub, theta, x, y, lineStart) => {
+    const pn = local({ x, y, r: p.work ? 6.5 : 3, type: "prompt", data: p, label: p.head || p.text, kind: "prompt", parent: hub, k, chat: !p.work });
+    edge(hub, pn, hub === soma ? 2.6 : 1.7, "axon", 0.1);
+    dendrites(pn, 3, 14, 0.7);
+    const groups = bursts(p.steps);
+    const sp = 52 * Math.min(1, Math.sqrt(16 / Math.max(1, groups.length)));
+    const line = [...lineStart, pn];
+    grow(pn, theta, groups, Math.max(18, sp), 0, line);
+    L.lines.push(line);
+  };
+  if (S.sessions) {
+    // a project: its sessions sit round it, each in a slice as wide as its work, and their work fans out beyond
+    const subs = S.sessions.map(S2 => ({ S2, ps: S.prompts.filter(p => p.session === S2.title && S2.prompts.includes(p)) })).filter(x => x.ps.length);
+    const weight = x => Math.sqrt(x.ps.length) + 1, total = subs.reduce((a, x) => a + weight(x), 0);
+    const H0 = 150 + Math.min(220, subs.length * 14);
+    let a0 = -Math.PI / 2;
+    subs.forEach(({ S2, ps }, j) => {
+      const wedge = Math.PI * 2 * weight({ ps }) / total, mid = a0 + wedge / 2;
+      const hub = local({ x: Math.cos(mid) * H0, y: Math.sin(mid) * H0, r: 9, type: "run", data: S2, label: S2.title, kind: "run", parent: soma });
+      edge(soma, hub, 3, "axon", 0.08);
+      dendrites(hub, 5, 18, 0.9);
+      const D = 90 + Math.min(160, ps.length * 3);
+      ps.forEach((p, k) => {
+        const t = a0 + wedge * (k + 0.5) / ps.length, d = H0 + D * (0.75 + R() * 0.5);
+        completion(p, k, hub, t, Math.cos(t) * d, Math.sin(t) * d, [soma, hub]);
+      });
+      a0 += wedge;
+    });
+  } else {
+    S.prompts.forEach((p, k) => {
+      const theta = -Math.PI / 2 + Math.PI * 2 * (k + 0.5) / K + (R() - .5) * (Math.PI / K) * 0.5;
+      const L1 = L0 * (0.82 + R() * 0.36);
+      completion(p, k, soma, theta, Math.cos(theta) * L1, Math.sin(theta) * L1, [soma]);
+    });
+  }
+  let ext = 60;
+  for (const n of L.nodes) ext = Math.max(ext, Math.hypot(n.x, n.y) + 40);
+  for (const e of L.edges) ext = Math.max(ext, Math.hypot(e.b.x, e.b.y) + 30);
+  return { S, si, L, ext, soma };
+}
+
+function layout(list) {
+  nodes.length = 0; sessions.length = 0; grid.clear(); pulses.length = 0; nodeByData.clear(); selected = null; hover = null;
+  const built = list.slice().sort((a, b) => (b.end || "").localeCompare(a.end || "")).map((S, i) => buildSession(S, S.sessions ? 1000 + i : DATA.sessions.indexOf(S)));
+  const placed = [];
+  for (const b of built) {   // pack along a spiral, oldest in the middle
+    let x = 0, y = 0;
+    for (let t = 0; ; t += 1) {
+      const a = t * 0.45, r = 26 * t;
+      x = Math.cos(a) * r; y = Math.sin(a) * r;
+      if (placed.every(p => Math.hypot(p.x - x, p.y - y) > (p.ext + b.ext) * 1.15 + 260)) break;
+    }
+    b.x = x; b.y = y; placed.push(b);
+  }
+  for (const b of built) {
+    const shift = n => { n.x += b.x; n.y += b.y; };
+    const seen = new Set();
+    for (const n of b.L.nodes) { shift(n); seen.add(n); n.s = sessions.length; addNode(n); }
+    for (const e of b.L.edges) { for (const n of [e.a, e.b]) if (!seen.has(n)) { shift(n); seen.add(n); } e.cx += b.x; e.cy += b.y; }
+    for (const d of b.L.decor) { d.x += b.x; d.y += b.y; d.x2 += b.x; d.y2 += b.y; d.cx += b.x; d.cy += b.y; }
+    const sess = { S: b.S, soma: b.soma, x: b.x, y: b.y, ext: b.ext, lines: b.L.lines.filter(l => l.length > 2),
+      text: (b.S.title || "").toUpperCase().replace(/[^A-Z0-9]+/g, "+").replace(/^\+|\+$/g, "") + "+" };
+    // Paths in world units, drawn with the view's transform.
+    sess.axon = [new Path2D(), new Path2D(), new Path2D()];
+    sess.twig = new Path2D(); sess.decor = new Path2D();
+    for (const e of b.L.edges) {
+      const p = e.cls === "twig" ? sess.twig : sess.axon[e.w > 1.8 ? 0 : e.w > 1.0 ? 1 : 2];
+      p.moveTo(e.a.x, e.a.y); p.quadraticCurveTo(e.cx, e.cy, e.b.x, e.b.y);
+    }
+    for (const d of b.L.decor) { sess.decor.moveTo(d.x, d.y); sess.decor.quadraticCurveTo(d.cx, d.cy, d.x2, d.y2); }
+    sess.dots = {};
+    for (const n of b.L.nodes) if (n.type === "step") {
+      const k = n.kind; (sess.dots[k] ||= new Path2D()); sess.dots[k].moveTo(n.x + n.r, n.y); sess.dots[k].arc(n.x, n.y, n.r, 0, Math.PI * 2);
+    }
+    sess.blob = blob(b.soma, rng(b.si + 3));
+    sess.ring = ACCOUNT_COLOR(b.S.account);
+    sessions.push(sess);
+  }
+  // Links between sessions: the same project in time order, else the previous session.
+  links = [];
+  const byProject = {};
+  const chron = sessions.slice().sort((a, b) => (a.S.start || "").localeCompare(b.S.start || ""));
+  chron.forEach((s, i) => {
+    const prev = byProject[s.S.account + "/" + s.S.project];
+    links.push({ a: prev != null ? chron[prev] : chron[i - 1], b: s, strong: prev != null });
+    byProject[s.S.account + "/" + s.S.project] = i;
+  });
+  links = links.filter(l => l.a);
+  for (const l of links) {
+    const dx = l.b.x - l.a.x, dy = l.b.y - l.a.y;
+    l.cx = (l.a.x + l.b.x) / 2 - dy * 0.18; l.cy = (l.a.y + l.b.y) / 2 + dx * 0.18;
+  }
+}
+let links = [];
+
+function blob(n, R) {   // an uneven cell body
+  const p = new Path2D(), lobes = 6, pts = [];
+  for (let i = 0; i < lobes * 2; i++) {
+    const a = i / (lobes * 2) * Math.PI * 2, r = n.r * (i % 2 ? 0.78 + R() * 0.12 : 1.0 + R() * 0.35);
+    pts.push([n.x + Math.cos(a) * r, n.y + Math.sin(a) * r]);
+  }
+  p.moveTo((pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2);
+  for (let i = 1; i <= pts.length; i++) { const c = pts[i % pts.length], nx = pts[(i + 1) % pts.length];
+    p.quadraticCurveTo(c[0], c[1], (c[0] + nx[0]) / 2, (c[1] + nx[1]) / 2); }
+  return p;
+}
+
+// ---------- view ----------
+const base = document.getElementById("base"), fx = document.getElementById("fx");
+const bctx = base.getContext("2d"), fctx = fx.getContext("2d");
+let W = 0, H = 0, DPR = 1;
+const view = { x: 0, y: 0, z: 1 };
+let dirty = true, hover = null, selected = null, matches = null, matchSet = null, matchIdx = -1;
+
+function resize() {
+  DPR = Math.min(2, window.devicePixelRatio || 1); W = innerWidth; H = innerHeight;
+  for (const c of [base, fx]) { c.width = W * DPR; c.height = H * DPR; }
+  dirty = true;
+}
+const toScreen = (x, y) => [(x - view.x) * view.z + W / 2, (y - view.y) * view.z + H / 2];
+const toWorld = (sx, sy) => [(sx - W / 2) / view.z + view.x, (sy - H / 2) / view.z + view.y];
+function worldTransform(c) { c.setTransform(DPR * view.z, 0, 0, DPR * view.z, DPR * (W / 2 - view.x * view.z), DPR * (H / 2 - view.y * view.z)); }
+function visible(s, pad = 0) { const [sx, sy] = toScreen(s.x, s.y), r = s.ext * view.z + pad; return sx + r > 0 && sx - r < W && sy + r > 0 && sy - r < H; }
+
+function fit() {
+  if (!sessions.length) return;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const s of sessions) { x0 = Math.min(x0, s.x - s.ext); y0 = Math.min(y0, s.y - s.ext); x1 = Math.max(x1, s.x + s.ext); y1 = Math.max(y1, s.y + s.ext); }
+  flyTo((x0 + x1) / 2, (y0 + y1) / 2, Math.min((W - 120) / (x1 - x0), (H - 160) / (y1 - y0), 1.2));
+}
+let fly = null;
+function flyTo(x, y, z, ms = 700) { fly = { from: { ...view }, to: { x, y, z }, t0: performance.now(), ms }; }
+
+// ---------- glow sprite ----------
+const glow = (() => { const c = document.createElement("canvas"); c.width = c.height = 128; const g = c.getContext("2d");
+  const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, "rgba(255,250,238,1)"); gr.addColorStop(0.18, "rgba(255,246,228,.55)"); gr.addColorStop(0.5, "rgba(239,230,210,.12)"); gr.addColorStop(1, "rgba(239,230,210,0)");
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128); return c; })();
+function drawGlow(c, x, y, r, a) { c.globalAlpha = a; c.drawImage(glow, x - r, y - r, r * 2, r * 2); c.globalAlpha = 1; }
+
+// ---------- static layer ----------
+function drawBase() {
+  const c = bctx, z = view.z;
+  c.setTransform(DPR, 0, 0, DPR, 0, 0);
+  c.fillStyle = "#0b0a08"; c.fillRect(0, 0, W, H);
+  const dim = matchSet ? 0.22 : 1;
+
+  // the field of letters around each cell body, as in a dot-matrix print
+  drawHalos(c, dim);
+
+  worldTransform(c);
+  c.lineCap = "round";
+  // links between sessions
+  c.strokeStyle = `rgba(${CREAM},${0.2 * dim})`;
+  for (const l of links) {
+    c.lineWidth = Math.max(l.strong ? 1.6 : 0.8, (l.strong ? 0.9 : 0.5) / z);
+    c.setLineDash(l.strong ? [] : [6 / z, 8 / z]);
+    c.beginPath(); c.moveTo(l.a.x, l.a.y); c.quadraticCurveTo(l.cx, l.cy, l.b.x, l.b.y); c.stroke();
+  }
+  c.setLineDash([]);
+
+  for (const s of sessions) {
+    if (!visible(s, 40)) continue;
+    const R = s.ext * 0.9, fade = 1 - smooth(0.25, 0.7, z);
+    if (fade > 0.01) {
+      const g = c.createRadialGradient(s.x, s.y, 0, s.x, s.y, R);
+      g.addColorStop(0, `rgba(${CREAM},${0.07 * fade * dim})`); g.addColorStop(0.7, `rgba(${CREAM},${0.025 * fade * dim})`); g.addColorStop(1, `rgba(${CREAM},0)`);
+      c.fillStyle = g; c.beginPath(); c.arc(s.x, s.y, R, 0, 7); c.fill();
+      c.strokeStyle = `rgba(${CREAM},${0.1 * fade * dim})`; c.lineWidth = 1 / z; c.beginPath(); c.arc(s.x, s.y, R, 0, 7); c.stroke();
+    }
+  }
+  for (const s of sessions) {
+    if (!visible(s, 40)) continue;
+    if (z > 0.12) {
+      c.strokeStyle = `rgba(${CREAM},${0.28 * dim})`; c.lineWidth = Math.min(Math.max(0.5, 0.35 / z), 0.7 / z); c.stroke(s.decor);
+    }
+    const widths = [2.6, 1.5, 0.8];
+    const maxPx = [2.4, 1.7, 1.2];   // lines never get thicker than this on screen, however close you zoom
+    s.axon.forEach((p, i) => { c.strokeStyle = `rgba(${CREAM},${(i === 0 ? 0.75 : i === 1 ? 0.6 : 0.48) * dim})`;
+      c.lineWidth = Math.min(Math.max(widths[i], (i === 0 ? 1.1 : 0.7) / z), maxPx[i] / z); c.stroke(p); });
+    if (z > 0.18) {
+      c.strokeStyle = `rgba(${CREAM},${0.32 * dim})`; c.lineWidth = Math.min(Math.max(0.6, 0.45 / z), 0.9 / z); c.stroke(s.twig);
+      for (const k in s.dots) { c.fillStyle = k === "err" ? ERR : k === "edit" ? KIND.edit.c : "#d8cfbd"; c.globalAlpha = 0.9 * dim; c.fill(s.dots[k]); }
+      c.globalAlpha = 1;
+    }
+  }
+  // glows and cell bodies
+  c.globalCompositeOperation = "lighter";
+  for (const n of nodes) {
+    if (n.type === "step" || n.type === "fork") continue;
+    if (!visible(sessions[n.s], 40)) continue;
+    if (n.type === "prompt" && z < 0.1) continue;
+    const r = n.type === "session" ? 120 : n.type === "agent" ? 40 : n.type === "run" ? 60 : 26;
+    drawGlow(c, n.x, n.y, Math.max(r, (n.type === "session" ? 16 : 6) / z), (n.type === "session" ? 0.55 : 0.5) * dim);
+  }
+  c.globalCompositeOperation = "source-over";
+  for (const s of sessions) {
+    if (!visible(s, 40)) continue;
+    const n = s.soma, g = c.createRadialGradient(n.x - 6, n.y - 8, 2, n.x, n.y, n.r * 1.4);
+    g.addColorStop(0, "rgba(255,252,244,1)"); g.addColorStop(0.45, "rgba(214,206,190,.95)"); g.addColorStop(1, "rgba(120,114,102,.9)");
+    c.fillStyle = g; c.globalAlpha = dim; c.fill(s.blob); c.globalAlpha = 1;
+    if (n.r * z < 5) { c.fillStyle = `rgba(255,250,240,${dim})`; c.beginPath(); c.arc(n.x, n.y, 5 / z, 0, 7); c.fill(); }
+    c.fillStyle = "rgba(60,56,48,.55)"; c.beginPath(); c.arc(n.x + 2, n.y + 1, n.r * 0.28, 0, 7); c.fill();
+    if ((DATA.accounts || []).length > 1) { c.strokeStyle = s.ring; c.globalAlpha = 0.9 * dim; c.lineWidth = Math.max(2, 1.6 / z);
+      c.beginPath(); c.arc(n.x, n.y, n.r * 1.75, 0, 7); c.stroke(); c.globalAlpha = 1; }
+  }
+  for (const n of nodes) {
+    if (n.type !== "prompt" && n.type !== "agent" && n.type !== "run") continue;
+    if (!visible(sessions[n.s], 20) || (n.type === "prompt" && z < 0.1)) continue;
+    c.fillStyle = n.type === "agent" ? "#fff" : "rgba(246,240,226,1)"; c.globalAlpha = dim * (n.chat ? 0.45 : 1);
+    c.beginPath(); c.arc(n.x, n.y, Math.max(n.r, 1.6 / z), 0, 7); c.fill(); c.globalAlpha = 1;
+  }
+  // search hits
+  if (matchSet) {
+    c.globalCompositeOperation = "lighter";
+    for (const i of matchSet) { const n = nodes[i]; drawGlow(c, n.x, n.y, Math.max(22, 10 / z), 0.9); }
+    c.globalCompositeOperation = "source-over";
+    for (const i of matchSet) { const n = nodes[i]; c.fillStyle = n.kind === "err" ? ERR : "#fff"; c.beginPath(); c.arc(n.x, n.y, Math.max(n.r, 2.5 / z), 0, 7); c.fill(); }
+  }
+  // the selected neuron's path back to its session
+  const focus = selected;
+  if (focus) {
+    c.strokeStyle = "#fff"; c.lineWidth = Math.max(1.4, 1.4 / z);
+    c.beginPath(); let n = focus; while (n.parent) { c.moveTo(n.x, n.y); c.lineTo(n.parent.x, n.parent.y); n = n.parent; } c.stroke();
+    c.beginPath(); c.arc(focus.x, focus.y, Math.max(focus.r + 4, 7 / z), 0, 7); c.stroke();
+  }
+  c.setTransform(DPR, 0, 0, DPR, 0, 0);
+  drawLabels(c, dim);
+
+}
+
+function drawHalos(c, dim) {
+  const cell = 11, z = view.z;
+  dim *= 1 - smooth(0.18, 0.5, z);
+  if (dim <= 0.01) return;
+  c.textAlign = "center"; c.textBaseline = "middle";
+  for (const s of sessions) {
+    const R = Math.min(s.ext * 0.95, 1400) * z, inner = s.soma.r * 2.6 * z;
+    if (R < 40) continue;
+    const [sx, sy] = toScreen(s.x, s.y);
+    if (sx + R < 0 || sx - R > W || sy + R < 0 || sy - R > H) continue;
+    const n = Math.ceil(R / cell), text = s.text;
+    for (let gy = -n; gy <= n; gy++) for (let gx = -n; gx <= n; gx++) {
+      const px = gx * cell, py = gy * cell, d = Math.hypot(px, py) / R;
+      if (d > 1 || d * R < inner) continue;
+      const ring = smooth(inner / R, inner / R + 0.12, d) * (1 - smooth(0.45, 1, d)) * 0.85;
+      const nz = vnoise(gx * 0.22 + s.x * 0.01, gy * 0.22);
+      const p = ring * (0.35 + 0.9 * nz);
+      const h = hash(gx * 31 + 7, gy * 17 + s.soma.x | 0);
+      if (h > p) continue;
+      const strong = p > 0.62 && h < p * 0.7;
+      const ch = strong ? text[(((gy + n) * 5 + (gx + n)) % text.length + text.length) % text.length] : (h < p * 0.5 ? "+" : "·");
+      c.font = (strong ? "600 " : "") + (strong ? 10 : 9) + "px ui-monospace, Menlo, monospace";
+      c.fillStyle = `rgba(${CREAM},${(strong ? 0.5 : 0.22) * Math.min(1, p + 0.2) * dim})`;
+      c.fillText(ch, sx + px, sy + py);
+    }
+  }
+}
+
+function drawLabels(c, dim) {
+  const z = view.z, taken = [];
+  const free = (x, y, w, h) => { for (const r of taken) if (x < r[0] + r[2] && x + w > r[0] && y < r[1] + r[3] && y + h > r[1]) return false; taken.push([x, y, w, h]); return true; };
+  c.shadowColor = "rgba(11,10,8,1)"; c.shadowBlur = 6;
+  c.textAlign = "center"; c.textBaseline = "top";
+  const bySize = sessions.slice().sort((a, b) => b.S.steps - a.S.steps);
+  const big = new Set(bySize.slice(0, Math.max(6, Math.round(bySize.length * 0.12))));
+  for (const s of bySize) {
+    if (!visible(s, 200)) continue;
+    const [sx, sy] = toScreen(s.x, s.y);
+    const off = Math.max(s.soma.r * z + 12, Math.min(s.ext * 0.55, 260) * z * (z < 0.25 ? 0.15 : 0.0) + s.soma.r * z + 14);
+    const major = big.has(s) || z >= 0.12;
+    c.font = major ? "600 13.5px ui-monospace, Menlo, monospace" : "500 10.5px ui-monospace, Menlo, monospace";
+    c.fillStyle = `rgba(${CREAM},${(major ? 1 : 0.6) * dim})`;
+    const t0 = s.S.title.toUpperCase(), t = t0.length > 46 ? t0.slice(0, 45) + "…" : t0;
+    const w = z >= 0.12 ? Math.max(c.measureText(t).width, 300) : c.measureText(t).width + 16;
+    const detail = z >= 0.12;
+    if (!free(sx - w / 2, sy + off - 2, w, detail ? 32 : 16)) continue;
+    c.fillText(t, sx, sy + off);
+    if (!detail) continue;
+    c.font = "10px ui-monospace, Menlo, monospace"; c.fillStyle = `rgba(${CREAM},${0.5 * dim})`;
+    const acc = (DATA.accounts || []).length > 1 ? ACC_LABEL(s.S).toUpperCase() + " · " : "";
+    const what = s.S.sessions ? `${s.S.sessions.length} SESSION${s.S.sessions.length > 1 ? "S" : ""} · LAST ${ago(s.S.end).toUpperCase()}` : `${fmtDate(s.S.start)} · ${s.S.prompts.length} PROMPTS`;
+    if (acc) { const w2 = c.measureText(acc).width, full = c.measureText(acc + (s.S.sessions ? "" : s.S.project.toUpperCase() + " · ") + `${what} · ${s.S.steps} STEPS`).width;
+      c.textAlign = "left"; c.fillStyle = s.ring; c.globalAlpha = dim; c.fillText(acc, sx - full / 2, sy + off + 16); c.globalAlpha = 1;
+      c.fillStyle = `rgba(${CREAM},${0.5 * dim})`; c.fillText((s.S.sessions ? "" : s.S.project.toUpperCase() + " · ") + `${what} · ${s.S.steps} STEPS`, sx - full / 2 + w2, sy + off + 16); c.textAlign = "center"; continue; }
+    c.fillText((s.S.sessions ? "" : s.S.project.toUpperCase() + " · ") + `${what} · ${s.S.steps} STEPS`, sx, sy + off + 16);
+  }
+  c.textAlign = "left"; c.textBaseline = "middle";
+  if (z > 0.12) {   // a project's sessions
+    c.font = "600 11px ui-monospace, Menlo, monospace";
+    for (const n of nodes) {
+      if (n.type !== "run") continue;
+      const [x, y] = toScreen(n.x, n.y); if (x < -300 || x > W + 300 || y < -20 || y > H + 20) continue;
+      const t0 = n.label.toUpperCase(), t = t0.length > 40 ? t0.slice(0, 39) + "…" : t0, w = c.measureText(t).width;
+      if (!free(x - w / 2, y + n.r * z + 6, w, 14)) continue;
+      c.textAlign = "center"; c.textBaseline = "top"; c.fillStyle = `rgba(${CREAM},${0.9 * dim})`; c.fillText(t, x, y + n.r * z + 6);
+    }
+    c.textAlign = "left"; c.textBaseline = "middle";
+  }
+  if (z > 0.6) {
+    c.font = "11px ui-monospace, Menlo, monospace";
+    for (const n of nodes) {
+      if (n.type !== "prompt" && n.type !== "agent") continue;
+      if (n.chat && z < 1.4) continue;
+      const [x, y] = toScreen(n.x, n.y); if (x < -300 || x > W || y < -20 || y > H + 20) continue;
+      c.fillStyle = `rgba(${CREAM},${0.85 * dim})`;
+      const t0 = n.type === "agent" ? "◆ " + (n.data.sub.head || n.label) : n.label, t = t0.length > 54 ? t0.slice(0, 53) + "…" : t0;
+      const lx = x + n.r * z + 8, w = c.measureText(t).width;
+      if (!free(lx, y - 7, w, 14)) continue;
+      c.fillText(t, lx, y);
+    }
+  }
+  if (z > 1.5) {
+    c.font = "10px ui-monospace, Menlo, monospace";
+    for (const n of nodes) {
+      if (n.type !== "step") continue;
+      const [x, y] = toScreen(n.x, n.y); if (x < -200 || x > W || y < -20 || y > H + 20) continue;
+      c.fillStyle = n.kind === "err" ? ERR : `rgba(${CREAM},${0.6 * dim})`;
+      const t = n.label.length > 44 ? n.label.slice(0, 43) + "…" : n.label;
+      if (!free(x + 6, y - 6, c.measureText(t).width, 12)) continue;
+      c.fillText(t, x + 6, y);
+    }
+  }
+  c.shadowBlur = 0;
+}
+
+// ---------- moving layer: signals running out along the axons ----------
+const pulses = [];
+function setupPulses() {
+  sessions.forEach((s, si) => s.lines.forEach((line, li) => {
+    let len = 0; const seg = [];
+    for (let i = 1; i < line.length; i++) { const d = Math.hypot(line[i].x - line[i - 1].x, line[i].y - line[i - 1].y); seg.push(d); len += d; }
+    pulses.push({ s, line, seg, len, period: 3 + hash(si, li) * 6, phase: hash(li, si) * 10 });
+  }));
+}
+function pointAt(p, t) {
+  let d = t * p.len;
+  for (let i = 0; i < p.seg.length; i++) { if (d <= p.seg[i]) { const a = p.line[i], b = p.line[i + 1], k = d / p.seg[i]; return [a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k]; } d -= p.seg[i]; }
+  const e = p.line[p.line.length - 1]; return [e.x, e.y];
+}
+function drawFx(now) {
+  const c = fctx, z = view.z;
+  c.setTransform(DPR, 0, 0, DPR, 0, 0); c.clearRect(0, 0, W, H);
+  if (z < 0.05) return;
+  worldTransform(c);
+  c.globalCompositeOperation = "lighter";
+  const t = now / 1000;
+  for (const p of pulses) {
+    if (!visible(p.s, 20)) continue;
+    const u = ((t + p.phase) % p.period) / p.period;
+    if (u > 0.85) continue;
+    const [x, y] = pointAt(p, u / 0.85);
+    const a = Math.sin(Math.PI * (u / 0.85)) * (matchSet ? 0.3 : 0.85);
+    drawGlow(c, x, y, Math.max(10, 7 / z), a);
+  }
+  // somas breathe
+  for (const s of sessions) { if (!visible(s, 40)) continue; drawGlow(c, s.x, s.y, Math.max(70, 12 / z) * (1 + 0.08 * Math.sin(t * 1.3 + s.x)), 0.25); }
+  if (hover) {
+    drawGlow(c, hover.x, hover.y, Math.max(26, 14 / z), 0.9);
+    const s = sessions[hover.s];
+    if (s) { c.globalCompositeOperation = "source-over"; c.strokeStyle = s.ring || "#efe6d2"; c.globalAlpha = 0.55; c.lineWidth = 1.5 / z;
+      c.beginPath(); c.arc(s.x, s.y, s.ext * 0.9, 0, 7); c.stroke(); c.globalAlpha = 1; c.globalCompositeOperation = "lighter"; }
+  }
+  c.globalCompositeOperation = "source-over";
+}
+
+// ---------- picking ----------
+const GRID = 80, grid = new Map();
+function buildGrid() { for (const n of nodes) { if (n.type === "fork") continue; const k = Math.floor(n.x / GRID) + "," + Math.floor(n.y / GRID); (grid.get(k) || grid.set(k, []).get(k)).push(n); } }
+function pick(sx, sy) {
+  const [wx, wy] = toWorld(sx, sy), r = 12 / view.z;
+  let best = null, bd = Infinity;
+  for (let gx = Math.floor((wx - r) / GRID); gx <= Math.floor((wx + r) / GRID); gx++)
+    for (let gy = Math.floor((wy - r) / GRID); gy <= Math.floor((wy + r) / GRID); gy++)
+      for (const n of grid.get(gx + "," + gy) || []) {
+        if (n.type === "step" && view.z < 0.18) continue;
+        const d = Math.hypot(n.x - wx, n.y - wy) - n.r;
+        if (d < r && d < bd) { bd = d; best = n; }
+      }
+  return best;
+}
+
+// ---------- side panel ----------
+function summaryBlock(text) {   // light markdown: paragraphs, bullets, bold
+  const box = el("div", "sum");
+  for (const raw of text.split("\n")) {
+    const line = raw.replace(/`/g, "").replace(/^#+\s*/, "");
+    if (!line.trim()) { box.append(el("div", "gap")); continue; }
+    const bullet = /^\s*([-*·]|\d+\.)\s+/.test(line);
+    const p = el("p", bullet ? "li" : null);
+    const body = line.replace(/^\s*([-*·]|\d+\.)\s+/, "");
+    body.split(/(\*\*[^*]+\*\*)/).forEach(part => { if (/^\*\*[^*]+\*\*$/.test(part)) p.append(el("b", null, part.slice(2, -2))); else if (part) p.append(document.createTextNode(part)); });
+    box.append(p);
+  }
+  pbody.append(box);
+}
+const panel = document.getElementById("panel"), pbody = document.getElementById("pbody");
+function section(title) { pbody.append(el("h2", null, title)); }
+function doneSummary(steps) {
+  const files = new Set(), out = [];
+  let runs = 0, reads = 0, web = 0, agents = 0, errs = 0;
+  for (const s of steps) {
+    if (s.k === "edit") files.add(s.l.replace(/^(Edited|Wrote) /, ""));
+    else if (s.k === "run") runs++; else if (s.k === "read") reads++; else if (s.k === "web") web++; else if (s.k === "agent") agents++;
+    if (s.err) errs++;
+  }
+  if (files.size) out.push(`Changed ${files.size} file${files.size > 1 ? "s" : ""}: ${[...files].slice(0, 6).join(", ")}${files.size > 6 ? "…" : ""}`);
+  if (runs) out.push(`Ran ${runs} command${runs > 1 ? "s" : ""}`);
+  if (reads) out.push(`Looked through ${reads} file${reads > 1 ? "s" : ""} or searches`);
+  if (web) out.push(`${web} web or browser step${web > 1 ? "s" : ""}`);
+  if (agents) out.push(`Started ${agents} subagent${agents > 1 ? "s" : ""}`);
+  if (errs) out.push(`${errs} step${errs > 1 ? "s" : ""} failed and were retried or worked around`);
+  return out.length ? out : ["Answered without using tools"];
+}
+function stepRows(list, nodeOf) {
+  list.forEach((st, i) => {
+    const r = el("div", "row" + (st.err ? " err" : "")); r.append(el("em", null, String(i + 1).padStart(2, "0")), el("span", null, (st.sub ? "◆ " : "") + st.l));
+    r.onclick = () => { const n = nodeOf(st); if (n) select(n, true); }; pbody.append(r);
+  });
+}
+const nodeByData = new Map();
+function select(n, flyThere) {
+  selected = n; dirty = true;
+  if (!n) { panel.classList.remove("on"); return; }
+  if (flyThere) flyTo(n.x, n.y, Math.max(view.z, n.type === "session" ? 0.5 : n.type === "prompt" ? 0.9 : 1.8));
+  pbody.replaceChildren();
+  const d = n.data;
+  if (n.type === "session" || n.type === "run") {
+    pbody.append(el("div", "meta", d.sessions ? `PROJECT · ${d.account === "Both" ? ACC_LABEL(d).toUpperCase() : d.account.toUpperCase() + " ACCOUNT"}` : `SESSION · ${d.account.toUpperCase()} ACCOUNT · ${d.project.toUpperCase()}`), el("h1", null, d.title));
+    if (d.path) pbody.append(el("div", "meta", d.path));
+    const ms = new Date(d.end) - new Date(d.start);
+    pbody.append(el("div", "meta", `${fmtDate(d.start)} → ${fmtDate(d.end)} · ${fmtDur(ms)} · ${d.prompts.length} prompts · ${d.steps} steps`));
+    section("In numbers");
+    const all = d.prompts.flatMap(p => p.steps);
+    for (const line of doneSummary(all)) pbody.append(el("p", null, "· " + line));
+    section("Steps by kind");
+    const max = Math.max(...Object.values(d.kinds), 1);
+    for (const [k, v] of Object.entries(d.kinds).sort((a, b) => b[1] - a[1])) {
+      const b = el("div", "bar"); const n2 = Math.round(v / max * 22);
+      b.append(el("span", null, KIND[k] ? KIND[k].name : k), el("span", null, "█".repeat(n2) + "░".repeat(22 - n2)), el("span", null, String(v))); pbody.append(b);
+    }
+    if (d.sessions) {
+      section(`Sessions · ${d.sessions.length}`);
+      d.sessions.slice().reverse().forEach(S => { const r = el("div", "row"); r.append(el("em", null, S.account.slice(0, 4)), el("span", null, `${S.title} · ${ago(S.end)}`));
+        r.onclick = () => { const first = S.prompts.find(p => nodeByData.get(p)); if (first) select(nodeByData.get(first), true); }; pbody.append(r); });
+    }
+    const done = d.prompts.filter(p => p.work && nodeByData.has(p));
+    section(`What it got done · ${done.length}`);
+    done.forEach((p, i) => { const r = el("div", "row"); r.append(el("em", null, String(i + 1).padStart(2, "0")), el("span", null, p.head));
+      r.onclick = () => select(nodeByData.get(p), true); pbody.append(r); });
+  } else if (n.type === "prompt") {
+    const S = sessions[n.s].S;
+    pbody.append(el("div", "meta", `${(d.session || S.title).toUpperCase()} · ${fmtDate(d.t)}`), el("h1", null, d.head || d.text));
+    if (d.reply) { section(d.work ? "Its summary" : "Its reply"); summaryBlock(d.reply); }
+    if (d.steps.length) { section("In numbers"); for (const line of doneSummary(d.steps)) pbody.append(el("p", null, "· " + line)); }
+    if (d.steps.length) { section(`Steps · ${d.steps.length}`); stepRows(d.steps, st => nodeByData.get(st)); }
+    section("You asked"); pbody.append(el("p", "asked", d.text));
+  } else {
+    pbody.append(el("div", "meta", `${(KIND[d.k] || KIND.other).name.toUpperCase()} · ${d.tool} · ${fmtDate(d.t)}`), el("h1", null, d.l));
+    if (d.d) { section(d.sub ? "Task it was given" : "Details"); pbody.append(el("pre", null, d.d)); }
+    if (d.err) { section("Failed"); pbody.append(el("pre", "err", d.errText || "This step returned an error.")); }
+    if (d.sub) {
+      section("What the subagent did"); for (const line of doneSummary(d.sub.steps)) pbody.append(el("p", null, "· " + line));
+      if (d.sub.reply) { section("Its report"); summaryBlock(d.sub.reply); }
+      if (d.sub.steps.length) { section(`Its steps · ${d.sub.steps.length}`); stepRows(d.sub.steps, st => nodeByData.get(st)); }
+    }
+    let p = n; while (p.parent && p.type !== "prompt") p = p.parent;
+    if (p && p.type === "prompt") { section("Part of"); const r = el("div", "row"); r.append(el("em", null, "↖"), el("span", null, p.label.slice(0, 140))); r.onclick = () => select(p, true); pbody.append(r); }
+  }
+  panel.classList.add("on");
+}
+
+// ---------- search ----------
+const search = document.getElementById("search");
+function runSearch() {
+  const q = search.value.trim().toLowerCase();
+  if (!q) { matches = matchSet = null; matchIdx = -1; dirty = true; return; }
+  matches = nodes.filter(n => n.type !== "fork" && ((n.label || "") + " " + (n.data && ((n.data.d || "") + " " + (n.data.text || "") + " " + (n.data.reply || "") + " " + (n.data.project || "")) || "")).toLowerCase().includes(q));
+  matchSet = new Set(matches.map(n => n.i)); matchIdx = -1; dirty = true;
+  document.getElementById("counts").textContent = `${matches.length} MATCHES FOR “${q.toUpperCase()}”`;
+}
+function nextMatch() { if (!matches || !matches.length) return; matchIdx = (matchIdx + 1) % matches.length; select(matches[matchIdx], true); }
+function closeSearch() { search.value = ""; runSearch(); setCounts(); search.blur(); }
+
+// ---------- input ----------
+let drag = null, moved = false;
+fx.style.pointerEvents = "none";
+base.addEventListener("pointerdown", e => { drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y }; moved = false; base.setPointerCapture(e.pointerId); fly = null; });
+base.addEventListener("pointermove", e => {
+  if (drag) {
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
+    if (moved) { view.x = drag.vx - dx / view.z; view.y = drag.vy - dy / view.z; dirty = true; base.style.cursor = "grabbing"; return; }
+  }
+  const n = pick(e.clientX, e.clientY);
+  if (n !== hover) { hover = n; base.style.cursor = n ? "pointer" : "default"; }
+  const tip = document.getElementById("tip");
+  if (n) { tip.style.display = "block"; tip.textContent = (n.type === "session" ? "SESSION · " : n.type === "prompt" ? (n.chat ? "REPLY · " : "DONE · ") : n.type === "agent" ? "SUBAGENT · " : n.type === "run" ? "SESSION · " : "") + n.label;
+    tip.style.left = Math.min(e.clientX + 14, W - 380) + "px"; tip.style.top = e.clientY + 14 + "px"; }
+  else tip.style.display = "none";
+});
+base.addEventListener("pointerup", e => {
+  base.style.cursor = hover ? "pointer" : "default";
+  if (drag && !moved) select(pick(e.clientX, e.clientY), false);
+  drag = null;
+});
+base.addEventListener("dblclick", e => { const [wx, wy] = toWorld(e.clientX, e.clientY); flyTo(wx, wy, Math.min(6, view.z * 2.2), 450); });
+function zoomAt(sx, sy, f) {
+  const [wx, wy] = toWorld(sx, sy);
+  view.z = Math.max(0.02, Math.min(8, view.z * f));
+  view.x = wx - (sx - W / 2) / view.z; view.y = wy - (sy - H / 2) / view.z; dirty = true; fly = null;
+}
+base.addEventListener("wheel", e => {
+  e.preventDefault();
+  const mouseWheel = e.deltaMode === 1 || (e.deltaX === 0 && Math.abs(e.deltaY) >= 50 && Number.isInteger(e.deltaY));
+  if (e.ctrlKey) zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.012));
+  else if (mouseWheel) zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.06 : 0.0022)));
+  else { view.x += e.deltaX / view.z; view.y += e.deltaY / view.z; dirty = true; fly = null; }
+}, { passive: false });
+addEventListener("keydown", e => {
+  if (document.activeElement === search) {
+    if (e.key === "Escape") closeSearch(); else if (e.key === "Enter") nextMatch();
+    return;
+  }
+  if (e.key === "/") { e.preventDefault(); search.focus(); }
+  else if (e.key === "Escape") select(null);
+  else if (e.key === "f" || e.key === "F") toggleFull();
+  else if (e.key === "0") fit();
+  else if (e.key === "s" || e.key === "S") toggleList();
+  else if (/^[1-5]$/.test(e.key) && sessions[Number(e.key) - 1]) select(sessions[Number(e.key) - 1].soma, true);
+  else if (e.key === "+" || e.key === "=") zoomAt(W / 2, H / 2, 1.4);
+  else if (e.key === "-") zoomAt(W / 2, H / 2, 1 / 1.4);
+});
+search.addEventListener("input", runSearch);
+document.getElementById("close").onclick = () => select(null);
+setTimeout(() => document.getElementById("hints").classList.add("gone"), 7000);
+function toggleFull() {
+  // In Awake's own window, the window goes full screen.
+  if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.awake) { window.webkit.messageHandlers.awake.postMessage("fullscreen"); return; }
+  if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); }
+function toggleList() { const on = document.getElementById("list").classList.toggle("on"); document.getElementById("recent").style.display = on ? "none" : ""; }
+addEventListener("resize", resize);
+
+function setCounts() {
+  const list = sessions.map(s => s.S), steps = list.reduce((a, s) => a + s.steps, 0);
+  const nSess = list.reduce((a, S) => a + (S.sessions ? S.sessions.length : 1), 0);
+  document.getElementById("counts").textContent = (filt.by === "project" ? `${list.length} PROJECTS · ` : "") + `${nSess} SESSIONS · ${steps.toLocaleString()} STEPS`;
+}
+const ago = iso => { const m = Math.max(0, Math.round((DATA.now - new Date(iso)) / 60000));
+  return m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " d ago"; };
+const PERIODS = [["Today", 1], ["3 days", 3], ["Week", 7], ["Month", 30], ["All", 1e9]];
+const filt = { days: 7, acc: null, by: "project" };
+function groupByProject(list) {
+  // a project is where the work happened, so one session can show up in several projects, each with its own part
+  const groups = new Map();
+  for (const S of list.slice().sort((a, b) => (a.start || "").localeCompare(b.start || ""))) {
+    for (const p of S.prompts) {
+      const key = p.proj || S.project;
+      let g = groups.get(key);
+      if (!g) { g = { title: key, project: key, path: p.projPath, accounts: new Set(), start: p.t, end: p.t, steps: 0, kinds: {}, prompts: [], sessions: [] }; groups.set(key, g); }
+      if (!g.sessions.includes(S)) { g.sessions.push(S); g.accounts.add(S.account); }
+      p.session = S.title; g.prompts.push(p);
+      if ((p.t || "") > (g.end || "")) g.end = p.t;
+      if ((p.t || "") < (g.start || "")) g.start = p.t;
+      g.steps += p.steps.length;
+      for (const st of p.steps) g.kinds[st.k] = (g.kinds[st.k] || 0) + 1;
+    }
+  }
+  const out = [];
+  for (const g of groups.values()) {
+    if (!g.prompts.some(p => p.work)) continue;   // only talk, no work: not a project
+    g.account = g.accounts.size === 1 ? [...g.accounts][0] : "Both";
+    g.accountLabel = g.accounts.size === 1 ? g.account : g.accounts.size === 2 ? [...g.accounts].join(" + ") : g.accounts.size + " accounts";
+    if (g.prompts.length > 120) g.prompts = g.prompts.filter(p => p.work);
+    g.id = "project:" + g.project;
+    out.push(g);
+  }
+  return out;
+}
+function applyFilters(refit = true) {
+  const cut = DATA.now - filt.days * 86400000;
+  const raw = DATA.sessions.filter(S => new Date(S.end || S.start) >= cut && (!filt.acc || S.account === filt.acc));
+  const list = filt.by === "project" ? groupByProject(raw) : raw;
+  layout(list); setupPulses(); buildGrid();
+  for (const n of nodes) if (n.data && n.type !== "session") nodeByData.set(n.data, n);
+  setCounts(); select(null);
+  document.getElementById("empty").style.display = list.length ? "none" : "grid";
+  const listEl = document.getElementById("list"); listEl.replaceChildren();
+  sessions.forEach(s => { const d = el("div"); d.append(el("b", null, s.S.title), el("span", null, `${ACC_LABEL(s.S)} · ${s.S.sessions ? s.S.sessions.length + (s.S.sessions.length > 1 ? " sessions" : " session") : s.S.project} · ${ago(s.S.end)} · ${s.S.steps} steps`));
+    d.onclick = () => select(s.soma, true); listEl.append(d); });
+  const rec = document.getElementById("recent"); rec.replaceChildren(el("h3", null, "RECENT"));
+  sessions.slice(0, 5).forEach((s, i) => { const d = el("div", "card"); d.style.borderLeftColor = s.ring;
+    d.append(el("b", null, `${i + 1}  ${s.S.title}`), el("span", null, `${(DATA.accounts.length > 1 ? ACC_LABEL(s.S) + " · " : "")}${s.S.sessions ? s.S.sessions.length + (s.S.sessions.length > 1 ? " sessions" : " session") : s.S.project} · ${ago(s.S.end)}`));
+    d.onclick = () => select(s.soma, true); rec.append(d); });
+  for (const b of document.querySelectorAll("#fBy button")) b.classList.toggle("on", b.dataset.by === filt.by);
+  for (const b of document.querySelectorAll("#fPeriod button")) b.classList.toggle("on", Number(b.dataset.d) === filt.days);
+  for (const b of document.querySelectorAll("#fAcc button")) b.classList.toggle("on", (b.dataset.a || null) === filt.acc);
+  if (refit) { fit(); if (fly) { Object.assign(view, fly.to); fly = null; } }
+  dirty = true;
+}
+function chips() {
+  const by = document.getElementById("fBy");
+  for (const [name, v] of [["Projects", "project"], ["Sessions", "session"]]) { const b = el("button", "chip", name); b.dataset.by = v; b.onclick = () => { filt.by = v; applyFilters(); }; by.append(b); }
+  const per = document.getElementById("fPeriod");
+  for (const [name, d] of PERIODS) { if (d < 1e9 && d > DATA.days) continue; const b = el("button", "chip", name); b.dataset.d = d; b.onclick = () => { filt.days = d; applyFilters(); }; per.append(b); }
+  const acc = document.getElementById("fAcc");
+  if (DATA.accounts.length > 1) {
+    const all = el("button", "chip", "All accounts"); all.dataset.a = ""; all.onclick = () => { filt.acc = null; applyFilters(); }; acc.append(all);
+    for (const a of DATA.accounts) { const b = el("button", "chip", a); b.dataset.a = a; b.style.color = ACCOUNT_COLOR(a); b.onclick = () => { filt.acc = a; applyFilters(); }; acc.append(b); }
+  }
+}
+
+// ---------- start ----------
+function start() {
+  document.getElementById("sub").textContent = `UPDATED ${DATA.generated.slice(11)}`;
+
+  DATA.accounts = DATA.accounts || [];
+  resize();
+  filt.days = 1e9;
+  chips();
+  applyFilters();
+  const m = location.hash.match(/s=(\d+)(?:&z=([\d.]+))?/);
+  const pm = location.hash.match(/p=(\d+)/), sm = location.hash.match(/s=(\d+)/);
+  if (pm && sm) { const s = sessions[Number(sm[1]) - 1]; const p = s && s.S.prompts[s.S.prompts.length - Number(pm[1])]; if (p) setTimeout(() => select(nodeByData.get(p), false), 50); }
+  if (m) { const s = sessions[Number(m[1]) - 1]; if (s) { view.x = s.x; view.y = s.y; view.z = m[2] ? Number(m[2]) : Math.min(1, (Math.min(W, H) - 160) / (s.ext * 2)); } }
+  requestAnimationFrame(frame);
+}
+function frame(now) {
+  if (fly) {
+    const k = Math.min(1, (now - fly.t0) / fly.ms), e = k < .5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+    const lz = Math.log(fly.from.z) + (Math.log(fly.to.z) - Math.log(fly.from.z)) * e;
+    view.z = Math.exp(lz); view.x = fly.from.x + (fly.to.x - fly.from.x) * e; view.y = fly.from.y + (fly.to.y - fly.from.y) * e;
+    dirty = true; if (k >= 1) fly = null;
+  }
+  if (dirty) { drawBase(); dirty = false; }
+  drawFx(now);
+  requestAnimationFrame(frame);
+}
+start();
+</script>
+</body>
+</html>

@@ -1,6 +1,7 @@
 // Claude usage limits. Claude Code passes its subscription limits (5-hour and weekly) to its status line command;
 // `awake statusline` is that command: it saves the numbers for the menu, then prints a status line
-// (yours, if you had one, or a short usage summary).
+// (yours, if you had one, or a short usage summary). Each Claude account (see Accounts) has its own numbers,
+// kept in its own file.
 import Foundation
 
 struct UsageWindow: Codable { var usedPercent: Double; var resetsAt: Date }
@@ -9,22 +10,38 @@ struct UsageSnapshot: Codable {
     var fiveHour: UsageWindow?
     var sevenDay: UsageWindow?
     var spend: UsageWindow?
+    var plan: String?   // Codex: "team", "plus"…
     var isEmpty: Bool { fiveHour == nil && sevenDay == nil && spend == nil }
 }
 
 enum Usage {
-    static var url: URL { Awake.supportDir.appendingPathComponent("claude-usage.json") }
+    static func url(_ a: ClaudeAccount) -> URL {
+        Awake.supportDir.appendingPathComponent(a.isMain ? "claude-usage.json" : "claude-usage-\(a.key).json")
+    }
     /// The status line command you had before Awake's, which `awake statusline` still runs and shows.
-    static var wrappedURL: URL { Awake.supportDir.appendingPathComponent("statusline-command.txt") }
-    static var claudeSettings: URL {
-        let env = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"]
-        let dir = env.map { URL(fileURLWithPath: $0) } ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude")
-        return dir.appendingPathComponent("settings.json")
+    static func wrappedURL(_ a: ClaudeAccount) -> URL {
+        Awake.supportDir.appendingPathComponent(a.isMain ? "statusline-command.txt" : "statusline-command-\(a.key).txt")
     }
 
-    /// Latest numbers, without windows that have already reset.
-    static func read() -> UsageSnapshot? {
-        guard let data = try? Data(contentsOf: url), var s = try? Awake.decoder.decode(UsageSnapshot.self, from: data) else { return nil }
+    /// Every account's latest numbers, for accounts that have any.
+    static func readAll() -> [(account: ClaudeAccount, usage: UsageSnapshot)] {
+        Accounts.all().compactMap { a in read(a).flatMap { $0.isEmpty ? nil : (a, $0) } }
+    }
+
+    /// The numbers to show when there's room for one: the account used most recently.
+    static func latest() -> UsageSnapshot? {
+        readAll().max { $0.usage.updated < $1.usage.updated }?.usage
+    }
+
+    /// An account's latest numbers, without windows that have already reset.
+    static func read(_ account: ClaudeAccount) -> UsageSnapshot? {
+        guard let data = try? Data(contentsOf: url(account)), let s = try? Awake.decoder.decode(UsageSnapshot.self, from: data) else { return nil }
+        return withoutPast(s)
+    }
+
+    /// Drops windows that have already reset.
+    static func withoutPast(_ snapshot: UsageSnapshot) -> UsageSnapshot {
+        var s = snapshot
         let now = Date()
         if let w = s.fiveHour, w.resetsAt <= now { s.fiveHour = nil }
         if let w = s.sevenDay, w.resetsAt <= now { s.sevenDay = nil }
@@ -58,6 +75,8 @@ enum Usage {
     // MARK: `awake statusline` (run by Claude Code)
 
     static func statusline() -> Int32 {
+        Accounts.rememberCurrent()
+        let account = Accounts.current
         let input = FileHandle.standardInput.readDataToEndOfFile()
         if let obj = try? JSONSerialization.jsonObject(with: input) as? [String: Any],
            let limits = obj["rate_limits"] as? [String: Any] {
@@ -70,11 +89,11 @@ enum Usage {
             let s = UsageSnapshot(updated: Date(), fiveHour: window("five_hour"), sevenDay: window("seven_day"), spend: window("spend_limit"))
             if !s.isEmpty, let data = try? Awake.encoder.encode(s) {
                 try? FileManager.default.createDirectory(at: Awake.supportDir, withIntermediateDirectories: true)
-                try? data.write(to: url, options: .atomic)
+                try? data.write(to: url(account), options: .atomic)
             }
         }
         // Show the status line you had before, fed the same input; otherwise a short usage summary.
-        if let cmd = try? String(contentsOf: wrappedURL, encoding: .utf8), !cmd.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if let cmd = try? String(contentsOf: wrappedURL(account), encoding: .utf8), !cmd.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let p = Process(), inPipe = Pipe()
             p.executableURL = URL(fileURLWithPath: "/bin/sh"); p.arguments = ["-c", cmd]
             p.standardInput = inPipe   // stdout/stderr go straight to Claude Code
@@ -84,30 +103,30 @@ enum Usage {
                 return 0
             }
         }
-        let line = summary(read())
+        let line = summary(read(account))
         print(line.isEmpty ? "" : "🐟 \(line)")
         return 0
     }
 
     // MARK: Setup (from the app)
 
-    /// Is Claude Code's status line pointing at Awake?
-    static var isSetUp: Bool {
-        guard let data = try? Data(contentsOf: claudeSettings),
+    /// Is this account's Claude Code status line pointing at Awake?
+    static func isSetUp(_ account: ClaudeAccount) -> Bool {
+        guard let data = try? Data(contentsOf: account.settings),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let cmd = (obj["statusLine"] as? [String: Any])?["command"] as? String else { return false }
         return cmd.hasSuffix(" statusline") && cmd.lowercased().contains("awake")
     }
 
-    /// Points Claude Code's status line at `Awake statusline`, keeping any status line you had (Awake runs and shows it).
-    /// Backs up settings.json first. Returns nil on success, or an error message.
-    static func setUp(executable: String) -> String? {
-        let fm = FileManager.default
+    /// Points an account's Claude Code status line at `Awake statusline`, keeping any status line you had (Awake runs
+    /// and shows it). Backs up settings.json first. Returns nil on success, or an error message.
+    static func setUp(_ account: ClaudeAccount, executable: String) -> String? {
+        let fm = FileManager.default, claudeSettings = account.settings
         var obj: [String: Any] = [:]
         if fm.fileExists(atPath: claudeSettings.path) {
             guard let data = try? Data(contentsOf: claudeSettings),
                   let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                return "Couldn't read ~/.claude/settings.json, so Awake left it alone. Is it valid JSON?"
+                return "Couldn't read \(account.settingsShown), so Awake left it alone. Is it valid JSON?"
             }
             obj = parsed
             try? fm.removeItem(at: claudeSettings.appendingPathExtension("awake-backup"))
@@ -116,7 +135,7 @@ enum Usage {
         var line = obj["statusLine"] as? [String: Any] ?? [:]
         if let old = line["command"] as? String, !old.hasSuffix(" statusline") {
             try? fm.createDirectory(at: Awake.supportDir, withIntermediateDirectories: true)
-            try? old.write(to: wrappedURL, atomically: true, encoding: .utf8)
+            try? old.write(to: wrappedURL(account), atomically: true, encoding: .utf8)
         }
         line["type"] = "command"
         line["command"] = "'\(executable.replacingOccurrences(of: "'", with: "'\\''"))' statusline"

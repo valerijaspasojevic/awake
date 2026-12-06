@@ -37,6 +37,19 @@ enum ScratchStore {
         n.updated = Date(); save(n)
     }
     static func clear() { setText("") }
+
+    /// "Leave me text to copy here" for CLAUDE.md / AGENTS.md.
+    static func agentInstructions(command: String = Awake.cliCommand) -> String {
+        """
+        ## Scratchpad for me
+        When you give me something to copy and use myself (a command to run, a message or reply to send, a snippet, \
+        a link), also put it on my scratchpad, where I copy it with one click:
+            \(command) note add "the text"
+        For longer text, pipe it in: `printf '%s' "…" | \(command) note add -`. Put only the text itself there, \
+        no explanation around it. Read what's on the scratchpad with `\(command) note`.
+        \(Awake.sandboxNote)
+        """
+    }
     static func setKeep(_ seconds: Double) { var n = load(); n.keepFor = seconds; save(n) }
 
     static func expiresAt(_ n: ScratchNote) -> Date? { n.keepFor > 0 ? n.updated.addingTimeInterval(n.keepFor) : nil }
@@ -157,6 +170,7 @@ struct ScratchPanel: View {
     @ObservedObject var model: ScratchModel
     var snapshot: () -> NSImage? = { nil }
     @State private var copied = false
+    @State private var agentCopied = false
     @State private var fresh = false
     @State private var focusToken = 0
 
@@ -247,6 +261,14 @@ struct ScratchPanel: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
             }
             .disabled(model.text.isEmpty)
+            Text("·")
+            Button(agentCopied ? "copied" : "for agents") {
+                NSPasteboard.general.clearContents(); NSPasteboard.general.setString(ScratchStore.agentInstructions(), forType: .string)
+                agentCopied = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { agentCopied = false }
+            }
+            .foregroundStyle(Paper.grey)
+            .help("Copies an instruction for your CLAUDE.md or AGENTS.md, so agents put text for you to copy here")
             Text("·")
             Button("throw away") { throwAway() }
                 .disabled(model.text.isEmpty || model.effect != nil)
