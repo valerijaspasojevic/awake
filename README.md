@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="icon/Awake.png" width="160" alt="Awake icon: a koi drawn in blue ink with orange spots">
+  <img src="icon/Awake.png?v=1.5.0" width="160" alt="Awake icon: a koi drawn in blue ink with orange spots">
 </p>
 
 <h1 align="center">Awake</h1>
@@ -10,7 +10,7 @@ A tiny, free, open-source menu bar app. No dependencies, no tracking. The only n
 <p align="center"><a href="https://github.com/valerijaspasojevic/awake/releases/latest/download/Awake.zip"><b>⬇ Download Awake for macOS</b></a><br>
 <sub>macOS 13+ · Apple Silicon & Intel · or <code>brew install --cask valerijaspasojevic/tap/awake</code></sub></p>
 
-<p align="center"><img src="icon/demo.gif" width="720" alt="The Awake menu: an outlined koi while no agent works, a spotted koi while agents work, a solid koi with Keep Awake on"></p>
+<p align="center"><img src="icon/demo.gif?v=1.5.0" width="720" alt="The Awake menu: an outlined koi while no agent works, a spotted koi while agents work, a solid koi with Keep Awake on"></p>
 
 ---
 
@@ -113,7 +113,7 @@ Each hook takes a few milliseconds. If Claude Code crashes, the hold ends with i
 
 ## To-do list
 
-<p align="center"><img src="icon/todo.png" width="300" alt="The Awake to-do window, on notepad paper: items added by claude and codex are typewritten and show the agent and project"> <img src="icon/todo-done.png" width="300" alt="When everything is done, a holographic DONE seal appears and tilts toward the pointer"></p>
+<p align="center"><img src="icon/todo.png?v=1.5.0" width="300" alt="The Awake to-do window, on notepad paper: items added by claude and codex are typewritten and show the agent and project"> <img src="icon/todo-done.png" width="300" alt="When everything is done, a holographic DONE seal appears and tilts toward the pointer"></p>
 
 You add to-dos in the window (Awake menu → **To-Do**, or `awake todo open`). They're written in ink; tick one off and a pen draws the tick and strikes it through. Your agents add them from the command line: their items type themselves onto the page, and Awake notes which agent and which project each one came from. When everything is done, a holographic **DONE** seal appears, and it catches the light as you move the pointer over it.
 
