@@ -5,6 +5,7 @@
 import Foundation
 
 struct UsageWindow: Codable { var usedPercent: Double; var resetsAt: Date }
+struct StatuslineSeen: Codable { var at: Date; var hadLimits: Bool; var claudeVersion: String? }
 struct UsageSnapshot: Codable {
     var updated: Date
     var fiveHour: UsageWindow?
@@ -21,6 +22,48 @@ enum Usage {
     /// The status line command you had before Awake's, which `awake statusline` still runs and shows.
     static func wrappedURL(_ a: ClaudeAccount) -> URL {
         Awake.supportDir.appendingPathComponent(a.isMain ? "statusline-command.txt" : "statusline-command-\(a.key).txt")
+    }
+
+    static func seenURL(_ a: ClaudeAccount) -> URL {
+        Awake.supportDir.appendingPathComponent(a.isMain ? "statusline-seen.json" : "statusline-seen-\(a.key).json")
+    }
+    /// When Claude Code last ran Awake's status line for this account.
+    static func seen(_ a: ClaudeAccount) -> StatuslineSeen? {
+        (try? Data(contentsOf: seenURL(a))).flatMap { try? Awake.decoder.decode(StatuslineSeen.self, from: $0) }
+    }
+
+    /// The command in the account's settings, if it is Awake's.
+    static func configuredCommand(_ account: ClaudeAccount) -> String? {
+        guard let data = try? Data(contentsOf: account.settings),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let cmd = (obj["statusLine"] as? [String: Any])?["command"] as? String,
+              cmd.hasSuffix(" statusline"), cmd.lowercased().contains("awake") else { return nil }
+        return cmd
+    }
+
+    /// The program Claude Code should run: Awake where it's installed for good, never the temporary copy macOS runs
+    /// an app from when it was opened straight from Downloads (App Translocation), which is gone after a restart.
+    static var stableExecutable: String? {
+        let fm = FileManager.default
+        let here = Bundle.main.executablePath ?? ""
+        if !here.contains("/AppTranslocation/"), fm.isExecutableFile(atPath: here) { return here }
+        for app in ["/Applications/Awake.app", NSHomeDirectory() + "/Applications/Awake.app"] {
+            let exe = app + "/Contents/MacOS/Awake"
+            if fm.isExecutableFile(atPath: exe) { return exe }
+        }
+        return nil
+    }
+
+    /// Points accounts already set up at this Awake again if their command leads nowhere (the app moved,
+    /// or it was set up from a temporary copy). Leaves working setups alone.
+    static func repairSetUps() {
+        guard let exe = stableExecutable else { return }
+        for a in Accounts.all() {
+            guard let cmd = configuredCommand(a) else { continue }
+            let path = String(cmd.dropLast(" statusline".count)).trimmingCharacters(in: CharacterSet(charactersIn: "' "))
+                .replacingOccurrences(of: "'\\''", with: "'")
+            if !FileManager.default.isExecutableFile(atPath: path) || path.contains("/AppTranslocation/") { _ = setUp(a, executable: exe) }
+        }
     }
 
     /// Every account's latest numbers, for accounts that have any.
@@ -78,8 +121,14 @@ enum Usage {
         Accounts.rememberCurrent()
         let account = Accounts.current
         let input = FileHandle.standardInput.readDataToEndOfFile()
-        if let obj = try? JSONSerialization.jsonObject(with: input) as? [String: Any],
-           let limits = obj["rate_limits"] as? [String: Any] {
+        let obj = try? JSONSerialization.jsonObject(with: input) as? [String: Any]
+        // Note that Claude Code called, and whether it sent limits: the menu explains when it doesn't.
+        let seen = StatuslineSeen(at: Date(), hadLimits: obj?["rate_limits"] is [String: Any], claudeVersion: obj?["version"] as? String)
+        if let d = try? Awake.encoder.encode(seen) {
+            try? FileManager.default.createDirectory(at: Awake.supportDir, withIntermediateDirectories: true)
+            try? d.write(to: seenURL(account), options: .atomic)
+        }
+        if let obj, let limits = obj["rate_limits"] as? [String: Any] {
             func window(_ key: String) -> UsageWindow? {
                 guard let w = limits[key] as? [String: Any],
                       let used = (w["used_percentage"] as? NSNumber)?.doubleValue,

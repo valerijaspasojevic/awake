@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private var usages: [(account: ClaudeAccount, usage: UsageSnapshot)] = []
     private var codexUsage: UsageSnapshot?
     private var codexRefreshing = false
+    private var codexTried: Date?
     /// What the menu bar's number is: "claude" (the account used last), "codex", or "all" (the highest).
     private var usageBarSource: String { get { d.string(forKey: "usageBarSource") ?? "claude" } set { d.set(newValue, forKey: "usageBarSource") } }
     private var assertionID: IOPMAssertionID = 0
@@ -39,6 +40,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private var inboxTimer: Timer?
     private var hotKeys: HotKeys?
     private let mapWindow = MapWindow()
+    private let shortcutsWindow = ShortcutsWindow()
+
+    private func selector(_ a: ShortcutAction) -> Selector {
+        switch a {
+        case .keepAwake: #selector(toggleAwake)
+        case .todo: #selector(showTodos)
+        case .scratchpad: #selector(showScratchpad)
+        case .agentMap: #selector(openAgentMap)
+        case .jiggle: #selector(toggleJiggle)
+        }
+    }
+
+    /// (Re)registers your shortcuts from any app.
+    private func registerShortcuts() {
+        hotKeys?.unregisterAll()
+        for a in ShortcutAction.allCases {
+            guard let s = Shortcuts.get(a) else { continue }
+            let sel = selector(a)
+            hotKeys?.register(s) { [weak self] in _ = self?.perform(sel) }
+        }
+    }
+
+    @objc private func showShortcuts() { shortcutsWindow.show() }
     private var jiggleTimer: Timer?
     private var lastCommandID: String?
     private var hotSince: Date?             // when the Mac started running hot (thermal state serious or worse)
@@ -71,6 +95,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     // MARK: Lifecycle
 
+    /// Clicking Awake in the Dock (shown while one of its windows is open) brings its windows forward.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        DockPresence.bringAllForward(); return false
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         d.register(defaults: ["agentMode": true, "ignoreIdle": true, "pluggedInOnly": true, "maxHours": 12, "agentScreen": false,
                               "pauseWhenHot": true, "autoUpdateCheck": true, "usageInBar": true])
@@ -90,15 +119,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         updater.start()
         breaks.start()
         Notifier.refresh()
+        Usage.repairSetUps()   // a usage meter set up from a copy of Awake that has since moved
         breathing.onEnd = { [weak self] in self?.endBreathing() }
         tickTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in self?.tick() }
         // ⌃⌥ + the menu's letters, from any app.
-        let keys = HotKeys()
-        for (letter, action) in [("a", #selector(toggleAwake)), ("t", #selector(showTodos)), ("n", #selector(showScratchpad)),
-                                 ("j", #selector(toggleJiggle)), ("m", #selector(openAgentMap))] as [(Character, Selector)] {
-            keys.register(letter) { [weak self] in _ = self?.perform(action) }
+        hotKeys = HotKeys()
+        registerShortcuts()
+        shortcutsWindow.onChange = { [weak self] in self?.registerShortcuts() }
+        shortcutsWindow.onRecording = { [weak self] recording in
+            if recording { self?.hotKeys?.unregisterAll() } else { self?.registerShortcuts() }
         }
-        hotKeys = keys
         // Changes that sandboxed agents left for the app (see Inbox).
         Inbox.drain()
         inboxTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in Inbox.drain() }
@@ -163,8 +193,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     /// Codex's limits come from asking Codex (see CodexUsage), every 5 minutes, off the main thread.
     private func refreshCodexUsage(ifOlderThan age: TimeInterval = 300) {
-        guard !codexRefreshing, CodexUsage.isSignedIn else { return }
+        guard !codexRefreshing, CodexUsage.isUsed else { return }
         if let u = codexUsage ?? CodexUsage.read(), Date().timeIntervalSince(u.updated) < age { return }
+        if let t = codexTried, Date().timeIntervalSince(t) < max(age, 120) { return }   // failing: try again later, not every tick
+        codexTried = Date()
         codexRefreshing = true
         DispatchQueue.global(qos: .utility).async {
             CodexUsage.refresh()
@@ -413,7 +445,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         if let lidNote { menu.addItem(label(lidNote)) }
         menu.addItem(.separator())
 
-        menu.addItem(item("Keep Awake", #selector(toggleAwake), on: manualOn && manualUntil == nil, key: "a"))
+        menu.addItem(item("Keep Awake", #selector(toggleAwake), on: manualOn && manualUntil == nil, shortcut: .keepAwake))
         let forMenu = NSMenu()
         for (title, mins) in [("30 minutes", 30), ("1 hour", 60), ("2 hours", 120), ("4 hours", 240), ("8 hours", 480)] {
             forMenu.addItem(item(title, #selector(awakeFor(_:)), tag: mins))
@@ -437,14 +469,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         if let i = sessionsMenuItem() { menu.addItem(i) }
         menu.addItem(usageMenuItem())
         menu.addItem(statsMenuItem())
-        menu.addItem(item("Agent Map", #selector(openAgentMap), key: "m"))
+        menu.addItem(item("Agent Map", #selector(openAgentMap), shortcut: .agentMap))
         menu.addItem(.separator())
 
         // For you: to-dos (yours and your agents'), break reminder and box breathing.
         let openTodos = TodoStore.load().filter { !$0.done }.count
-        menu.addItem(item(openTodos == 0 ? "To-Do" : "To-Do · \(openTodos) open", #selector(showTodos), key: "t"))
+        menu.addItem(item(openTodos == 0 ? "To-Do" : "To-Do · \(openTodos) open", #selector(showTodos), shortcut: .todo))
         let note = ScratchStore.load()
-        menu.addItem(item(note.text.isEmpty ? "Scratchpad" : "Scratchpad · \(ScratchStore.expiryText(note))", #selector(showScratchpad), key: "n"))
+        menu.addItem(item(note.text.isEmpty ? "Scratchpad" : "Scratchpad · \(ScratchStore.expiryText(note))", #selector(showScratchpad), shortcut: .scratchpad))
         let b = NSMenu()
         b.addItem(item("Off", #selector(setBreak(_:)), on: breaks.minutes == 0, tag: 0))
         for m in BreakReminder.choices { b.addItem(item("Every \(m) min of use", #selector(setBreak(_:)), on: breaks.minutes == m, tag: m)) }
@@ -466,12 +498,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         menu.addItem(submenu("Box Breathing", br))
         menu.addItem(.separator())
 
-        menu.addItem(item("Jiggle Mouse", #selector(toggleJiggle), on: jiggleTimer != nil, key: "j"))
+        menu.addItem(item("Jiggle Mouse", #selector(toggleJiggle), on: jiggleTimer != nil, shortcut: .jiggle))
         menu.addItem(keyboardLock.isLocked
             ? item("Stop Cleaning (\(KeyboardLock.format(keyboardLock.remaining)) left)", #selector(toggleKeyboardLock), on: true)
             : item("Clean Keyboard & Screen (2 min)", #selector(toggleKeyboardLock)))
         menu.addItem(.separator())
         menu.addItem(item("Open at Login", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled))
+        menu.addItem(item("Keyboard Shortcuts…", #selector(showShortcuts)))
         menu.addItem(item("Install Command Line Tool…", #selector(installCLI)))
         if let r = updater.available { menu.addItem(item("Install Update (Awake \(r.version))…", #selector(installUpdate))) }
         else { menu.addItem(item("Check for Updates…", #selector(checkForUpdates))) }
@@ -479,10 +512,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         menu.addItem(NSMenuItem(title: "Quit Awake", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
     }
 
-    private func item(_ title: String, _ action: Selector, on: Bool = false, tag: Int = 0, key: String = "") -> NSMenuItem {
-        let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
+    private func item(_ title: String, _ action: Selector, on: Bool = false, tag: Int = 0, shortcut: ShortcutAction? = nil) -> NSMenuItem {
+        let s = shortcut.flatMap(Shortcuts.get)
+        let i = NSMenuItem(title: title, action: action, keyEquivalent: s?.key ?? "")
         i.target = self; i.tag = tag; i.state = on ? .on : .off
-        if !key.isEmpty { i.keyEquivalentModifierMask = HotKeys.modifiers }   // global shortcuts: ⌃⌥ + key
+        if let s, !s.key.isEmpty { i.keyEquivalentModifierMask = s.flags }   // shows your shortcut (it works from any app)
         return i
     }
     private func submenu(_ title: String, _ sub: NSMenu, on: Bool = false) -> NSMenuItem {
@@ -598,7 +632,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         readUsage()
         refreshCodexUsage(ifOlderThan: 60)
         let accounts = Accounts.all(), sub = NSMenu()
-        let codex = CodexUsage.isAvailable
+        let codex = CodexUsage.isUsed
         let sections = accounts.count + (codex ? 1 : 0), several = sections > 1
         var title = "Agent Usage", short: [String] = []
 
@@ -622,14 +656,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             if n > 0 { sub.addItem(.separator()) }
             sub.addItem(label(accounts.count > 1 ? "Claude · \(account.name)" : "Claude", bold: true))
             if let u { show(u, as: accounts.count > 1 ? account.name : "Claude") }
-            else if Usage.isSetUp(account) { sub.addItem(label("Shows after Claude Code's next reply")) }
+            else if Usage.isSetUp(account) {
+                // Set up, no numbers: say why, from what the status line last saw.
+                if let seen = Usage.seen(account), !seen.hadLimits {
+                    sub.addItem(label("Claude Code runs Awake, but sends no limits"))
+                    sub.addItem(label("They come with a Claude subscription login (not an API key)"))
+                    sub.addItem(label("and a recent Claude Code: run `claude update`\(seen.claudeVersion.map { " (this one is \($0))" } ?? "")"))
+                } else {
+                    sub.addItem(label("Shows after Claude Code's next reply"))
+                    sub.addItem(label("Claude Code sessions open before the setup need a restart"))
+                }
+            }
             else { sub.addItem(item(accounts.count > 1 ? "Set Up Usage Meter for \(account.name)…" : "Set Up Usage Meter…", #selector(setUpUsage(_:)), tag: n)) }
         }
         if codex {
             sub.addItem(.separator())
             let plan = codexUsage?.plan.map { " · \($0.capitalized)" } ?? ""
             sub.addItem(label("Codex\(plan)", bold: true))
-            if let u = codexUsage { show(u, as: "Codex") } else { sub.addItem(label("Asking Codex…")) }
+            if let u = codexUsage { show(u, as: "Codex") }
+            else if let e = CodexUsage.lastError { sub.addItem(label(String(e.prefix(70)))) }
+            else { sub.addItem(label("Asking Codex…")) }
         }
         if !short.isEmpty { title += " · " + short.joined(separator: " · ") }
         if usages.contains(where: { _ in true }) || codexUsage != nil {
@@ -743,7 +789,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             + "Works with Claude subscriptions (Pro, Max, Team). Nothing leaves your Mac."
         a.addButton(withTitle: "Set Up"); a.addButton(withTitle: "Cancel")
         NSApp.activate(ignoringOtherApps: true)
-        guard a.runModal() == .alertFirstButtonReturn, let exe = Bundle.main.executablePath else { return }
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        guard let exe = Usage.stableExecutable else {
+            show("Move Awake to Applications first", "Awake is running from a temporary copy macOS made because it was opened straight from Downloads. Drag Awake into your Applications folder, open it from there, and set up the usage meter again.")
+            return
+        }
         if let err = Usage.setUp(account, executable: exe) { show("Couldn't set up the usage meter", err) }
         else { show("Usage meter is set up", "Your limits appear in the Awake menu after Claude's next reply. Claude Code sessions that were already open may need a restart.") }
     }
@@ -777,7 +827,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     }
 
     @objc private func installCLI() {
-        guard let exe = Bundle.main.executablePath, !exe.contains("'"), !exe.contains("\"") else { return }
+        guard let exe = Usage.stableExecutable, !exe.contains("'"), !exe.contains("\"") else {
+            show("Move Awake to Applications first", "Awake is running from a temporary copy macOS made because it was opened straight from Downloads. Drag it into your Applications folder and open it from there.")
+            return
+        }
         let script = "do shell script \"mkdir -p /usr/local/bin && ln -sf '\(exe)' /usr/local/bin/awake\" with prompt \"Awake wants to install the awake command.\" with administrator privileges"
         var err: NSDictionary?
         NSAppleScript(source: script)?.executeAndReturnError(&err)

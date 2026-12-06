@@ -33,6 +33,7 @@ enum CLI {
       awake note [add TEXT | -]       Show the scratchpad, or add a line to it (- reads stdin)
       awake note clear|open           Empty the scratchpad, or open its window
       awake stats [--json]            How many agent sessions you've run: this week, weekly average, all time
+      awake usage --check           Why usage doesn't show: checks each step
       awake map [DAYS] [--browser|--no-open]    Open the Agent Map: what your agents did, by project, in your browser
       awake usage [--json]            Claude usage limits (5-hour and weekly), as last reported by Claude Code
       awake hook start|end            For Claude Code hooks (reads the hook's JSON on stdin)
@@ -72,7 +73,7 @@ enum CLI {
         case "wait": return wait(args)
         case "hook": Accounts.rememberCurrent(); hook(args.first ?? ""); return 0   // never fail a hook
         case "statusline": return Usage.statusline()
-        case "usage": return usage(json: args.contains("--json"))
+        case "usage": return args.contains("--check") ? usageCheck() : usage(json: args.contains("--json"))
         case "todo": return todo(args)
         case "note": return note(args)
         case "map":
@@ -218,6 +219,36 @@ enum CLI {
         default:
             return fail("Usage: awake note [add TEXT | add - | clear | open]")
         }
+    }
+
+    /// `awake usage --check`: each step from Claude Code and Codex to the menu, to see where it stops.
+    private static func usageCheck() -> Int32 {
+        func ok(_ b: Bool) -> String { b ? "✓" : "✗" }
+        let ago: (Date) -> String = { d in let m = Int(-d.timeIntervalSinceNow / 60); return m < 1 ? "just now" : m < 120 ? "\(m) min ago" : "\(m / 60) h ago" }
+        let here = Bundle.main.executablePath ?? "?"
+        print("Awake \(Awake.version) at \(here.replacingOccurrences(of: NSHomeDirectory(), with: "~"))")
+        if here.contains("/AppTranslocation/") { print("  ✗ running from a temporary copy (opened from Downloads): move Awake to Applications") }
+        for a in Accounts.all() {
+            print("\nClaude · \(a.name)  (\(a.dir.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")))")
+            guard let cmd = Usage.configuredCommand(a) else { print("  ✗ usage meter not set up: Awake menu → Agent Usage → Set Up Usage Meter"); continue }
+            let path = String(cmd.dropLast(" statusline".count)).trimmingCharacters(in: CharacterSet(charactersIn: "' "))
+            let exists = FileManager.default.isExecutableFile(atPath: path)
+            print("  \(ok(exists)) status line runs \(path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))\(exists ? "" : " (missing: open Awake once to repair)")")
+            if let s = Usage.seen(a) {
+                print("  ✓ Claude Code last ran it \(ago(s.at))\(s.claudeVersion.map { " (Claude Code \($0))" } ?? "")")
+                print("  \(ok(s.hadLimits)) \(s.hadLimits ? "it sent your limits" : "it sent no limits: needs a subscription login (not an API key) and a recent Claude Code (claude update)")")
+            } else if Usage.read(a)?.isEmpty != false {
+                print("  ✗ Claude Code hasn't run it yet: start a new Claude Code session and send a message")
+            }
+            if let u = Usage.read(a), !u.isEmpty { print("  ✓ \(Usage.summary(u)), updated \(ago(u.updated))") }
+        }
+        print("\nCodex")
+        if !CodexUsage.isUsed { print("  – not used on this Mac (no ~/.codex)"); return 0 }
+        guard let exe = CodexUsage.executable() else { print("  ✗ Codex CLI not found: brew install codex (or npm i -g @openai/codex)"); return 0 }
+        print("  ✓ CLI at \(exe.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))")
+        if let u = CodexUsage.refresh() { print("  ✓ \(Usage.summary(u))\(u.isEmpty ? "nothing used yet" : "")\(u.plan.map { " · \($0) plan" } ?? "")") }
+        else { print("  ✗ \(CodexUsage.lastError ?? "no answer")") }
+        return 0
     }
 
     /// In a sandbox that can't write Awake's files: leave the change for the app to make.

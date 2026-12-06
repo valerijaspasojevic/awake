@@ -6,8 +6,19 @@ import Foundation
 enum CodexUsage {
     static var url: URL { Awake.supportDir.appendingPathComponent("codex-usage.json") }
 
-    /// Signed in to Codex on this Mac.
-    static var isSignedIn: Bool { FileManager.default.fileExists(atPath: NSHomeDirectory() + "/.codex/auth.json") }
+    /// Codex has been used on this Mac (its folder exists). Its login may be in a file or in the Keychain,
+    /// so whether it's signed in only shows when Awake asks.
+    static var isUsed: Bool { FileManager.default.fileExists(atPath: NSHomeDirectory() + "/.codex") }
+
+    /// Why the last attempt failed, for the menu ("" when it worked).
+    static var errorURL: URL { Awake.supportDir.appendingPathComponent("codex-usage-error.txt") }
+    static var lastError: String? {
+        (try? String(contentsOf: errorURL, encoding: .utf8)).flatMap { $0.isEmpty ? nil : $0 }
+    }
+    private static func setError(_ e: String) {
+        try? FileManager.default.createDirectory(at: Awake.supportDir, withIntermediateDirectories: true)
+        try? e.write(to: errorURL, atomically: true, encoding: .utf8)
+    }
 
     /// The `codex` command, wherever it was installed. Awake doesn't get the terminal's PATH, so it looks in the
     /// usual places: Homebrew, ~/.local, Volta, Bun, and every nvm Node (the newest file wins).
@@ -16,14 +27,21 @@ enum CodexUsage {
         var dirs = ["/opt/homebrew/bin", "/usr/local/bin", home + "/.local/bin", home + "/.volta/bin", home + "/.bun/bin", home + "/bin"]
         let nvm = home + "/.nvm/versions/node"
         dirs += ((try? fm.contentsOfDirectory(atPath: nvm)) ?? []).map { "\(nvm)/\($0)/bin" }
-        let found = dirs.map { URL(fileURLWithPath: $0).appendingPathComponent("codex") }.filter { fm.isExecutableFile(atPath: $0.path) }
+        var found = dirs.map { URL(fileURLWithPath: $0).appendingPathComponent("codex") }.filter { fm.isExecutableFile(atPath: $0.path) }
+        // The Codex app carries its own copy of the CLI.
+        for app in ["/Applications/Codex.app", home + "/Applications/Codex.app"] where fm.fileExists(atPath: app) {
+            for sub in ["Contents/Resources", "Contents/Resources/bin", "Contents/MacOS", "Contents/Helpers"] {
+                let u = URL(fileURLWithPath: "\(app)/\(sub)/codex")
+                if fm.isExecutableFile(atPath: u.path) { found.append(u) }
+            }
+        }
         func date(_ u: URL) -> Date {
             (try? u.resolvingSymlinksInPath().resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
         }
         return found.max { date($0) < date($1) }
     }
 
-    static var isAvailable: Bool { isSignedIn && executable() != nil }
+    static var isAvailable: Bool { executable() != nil }
 
     static func read() -> UsageSnapshot? {
         guard let data = try? Data(contentsOf: url), let s = try? Awake.decoder.decode(UsageSnapshot.self, from: data) else { return nil }
@@ -33,7 +51,7 @@ enum CodexUsage {
     /// Asks Codex for its limits and saves them. Blocks for a second or two: call it off the main thread.
     @discardableResult
     static func refresh() -> UsageSnapshot? {
-        guard isSignedIn, let exe = executable() else { return nil }
+        guard let exe = executable() else { setError("Needs the Codex CLI: brew install codex"); return nil }
         let p = Process()
         p.executableURL = exe
         p.arguments = ["app-server"]
@@ -43,7 +61,7 @@ enum CodexUsage {
         p.environment = env
         let input = Pipe(), output = Pipe()
         p.standardInput = input; p.standardOutput = output; p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { return nil }
+        do { try p.run() } catch { setError("Couldn't start \(exe.path): \(error.localizedDescription)"); return nil }
         defer { if p.isRunning { p.terminate() } }
 
         func send(_ o: [String: Any]) {
@@ -57,7 +75,7 @@ enum CodexUsage {
 
         // Read replies line by line until ours arrives, for at most 20 seconds.
         let done = DispatchSemaphore(value: 0)
-        var result: [String: Any]?
+        var result: [String: Any]?, rpcError: String?
         let reader = output.fileHandleForReading
         DispatchQueue.global().async {
             var buffer = Data()
@@ -70,6 +88,7 @@ enum CodexUsage {
                     buffer.removeSubrange(buffer.startIndex...nl)
                     if let m = try? JSONSerialization.jsonObject(with: line) as? [String: Any], (m["id"] as? Int) == 2 {
                         result = m["result"] as? [String: Any]
+                        rpcError = (m["error"] as? [String: Any])?["message"] as? String
                         done.signal(); return
                     }
                 }
@@ -77,7 +96,11 @@ enum CodexUsage {
             done.signal()
         }
         _ = done.wait(timeout: .now() + 20)
-        guard let limits = result?["rateLimits"] as? [String: Any] else { return nil }
+        guard let limits = result?["rateLimits"] as? [String: Any] else {
+            setError(rpcError ?? (result == nil ? "Codex didn't answer (is it signed in? run `codex login`)" : "Codex sent no limits"))
+            return nil
+        }
+        setError("")
 
         var s = UsageSnapshot(updated: Date())
         for key in ["primary", "secondary"] {

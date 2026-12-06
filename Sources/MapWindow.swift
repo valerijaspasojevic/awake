@@ -30,24 +30,24 @@ final class MapWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, WKNav
         else { web?.evaluateJavaScript("document.title = 'Agent Map · updating…'") }
         window?.title = "Agent Map · reading your sessions…"
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try AgentMap.build() }
+            let result = Self.buildInHelper()
             DispatchQueue.main.async {
                 self.building = false
                 switch result {
-                case .success(let r):
+                case .success(let summary):
                     self.window?.title = "Agent Map"
-                    self.window?.subtitle = "\(r.sessions) sessions · \(r.steps.formatted()) steps"
-                    self.web?.loadFileURL(r.url, allowingReadAccessTo: r.url.deletingLastPathComponent())
+                    self.window?.subtitle = summary
+                    self.web?.loadFileURL(AgentMap.pageURL, allowingReadAccessTo: AgentMap.pageURL.deletingLastPathComponent())
                 case .failure(let e):
                     self.window?.close()
-                    self.onError(e.localizedDescription)
+                    self.onError(e.message)
                 }
             }
         }
     }
 
     private func makeWindow() {
-        if window != nil { window?.makeKeyAndOrderFront(nil); NSApp.setActivationPolicy(.regular); NSApp.activate(ignoringOtherApps: true); return }
+        if window != nil { DockPresence.claim(self); NSApp.activate(ignoringOtherApps: true); window?.makeKeyAndOrderFront(nil); return }
         let config = WKWebViewConfiguration()
         config.userContentController.add(self, name: "awake")
         // The page's errors go to the system log (Console, process Awake), as there's no inspector.
@@ -79,7 +79,7 @@ final class MapWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, WKNav
         w.contentView = web
         w.delegate = self
         window = w; self.web = web
-        NSApp.setActivationPolicy(.regular)
+        DockPresence.claim(self)
         NSApp.activate(ignoringOtherApps: true)
         w.makeKeyAndOrderFront(nil)
     }
@@ -87,7 +87,7 @@ final class MapWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, WKNav
     func windowWillClose(_ notification: Notification) {
         // Back to a menu bar app, and let go of the page (it can be tens of MB).
         web?.loadHTMLString("", baseURL: nil)
-        DispatchQueue.main.async { NSApp.setActivationPolicy(.accessory) }
+        DockPresence.release(self)
     }
 
     /// The page asks for full screen (its F key) through `window.webkit.messageHandlers.awake`.
@@ -100,6 +100,35 @@ final class MapWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, WKNav
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { MapWindow.log("Agent Map page failed %@", error.localizedDescription) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { MapWindow.log("Agent Map page failed %@", error.localizedDescription) }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { MapWindow.log("Agent Map page: web process ended") }
+
+    struct BuildError: Error { let message: String }
+
+    /// Builds the map in a separate process (`Awake map --no-open`), so that if reading some session ever crashes,
+    /// only that process goes down and Awake stays up and says so.
+    static func buildInHelper() -> Result<String, BuildError> {
+        guard let exe = Bundle.main.executablePath else { return .failure(BuildError(message: "Couldn't find Awake's own program.")) }
+        let p = Process(), out = Pipe(), err = Pipe()
+        p.executableURL = URL(fileURLWithPath: exe)
+        p.arguments = ["map", "--no-open"]
+        p.standardOutput = out; p.standardError = err
+        do { try p.run() } catch { return .failure(BuildError(message: error.localizedDescription)) }
+        let o = out.fileHandleForReading.readDataToEndOfFile(), e = err.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        let stdout = String(decoding: o, as: UTF8.self), stderr = String(decoding: e, as: UTF8.self)
+        if p.terminationReason == .uncaughtSignal {
+            log("map builder crashed (signal %d): %@", p.terminationStatus, String(stderr.suffix(2000)))
+            return .failure(BuildError(message: "Reading your sessions crashed (signal \(p.terminationStatus)). Awake is fine. "
+                + "The crash report is the newest \"Awake\" file in ~/Library/Logs/DiagnosticReports; please send it so this can be fixed."))
+        }
+        guard p.terminationStatus == 0 else {
+            let msg = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            log("map builder failed: %@", msg)
+            return .failure(BuildError(message: msg.isEmpty ? "It stopped with code \(p.terminationStatus)." : msg))
+        }
+        // "Agent Map: 123 sessions, 27433 steps." → "123 sessions · 27,433 steps"
+        let nums = stdout.split(separator: "\n").first.map { line in line.split { !$0.isNumber }.compactMap { Int($0) } } ?? []
+        return .success(nums.count >= 2 ? "\(nums[0]) sessions · \(nums[1].formatted()) steps" : "")
+    }
 
     /// Page problems, in ~/Library/Application Support/Awake/agent-map.log (last 50 lines).
     static func log(_ format: String, _ args: CVarArg...) {

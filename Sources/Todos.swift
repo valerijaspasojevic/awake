@@ -67,7 +67,7 @@ extension Awake {
     /// How agents should call Awake: `awake` when it's on the PATH, the app's own binary otherwise.
     static var cliCommand: String {
         let installed = ["/usr/local/bin/awake", "/opt/homebrew/bin/awake"].contains { FileManager.default.fileExists(atPath: $0) }
-        return installed ? "awake" : "'\(Bundle.main.executablePath ?? "awake")'"
+        return installed ? "awake" : "'\(Usage.stableExecutable ?? Bundle.main.executablePath ?? "awake")'"
     }
 
     static let sandboxNote = """

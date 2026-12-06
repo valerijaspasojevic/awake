@@ -324,20 +324,39 @@ struct TodoRow: View {
     }
 }
 
-/// A floating window in the middle of the screen (like Spotlight), used by To-Do and Scratchpad.
-/// Esc, opening it again, or clicking into another app closes it.
+/// Awake is a menu bar app, but while one of its windows is open it shows in the Dock and ⌘Tab, so a window
+/// that went behind others can be found again. Each open window holds a claim; the last to close hides the icon.
+enum DockPresence {
+    private static var claims = Set<ObjectIdentifier>()
+    static func claim(_ owner: AnyObject) {
+        claims.insert(ObjectIdentifier(owner))
+        if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
+    }
+    static func release(_ owner: AnyObject) {
+        claims.remove(ObjectIdentifier(owner))
+        if claims.isEmpty { DispatchQueue.main.async { if claims.isEmpty { NSApp.setActivationPolicy(.accessory) } } }
+    }
+    /// Clicking the Dock icon: bring every open window forward.
+    static func bringAllForward() {
+        NSApp.activate(ignoringOtherApps: true)
+        for w in NSApp.windows where w.isVisible && w.canBecomeKey { w.orderFront(nil) }
+    }
+}
+
+/// A window of notepad paper in the middle of the screen, used by To-Do and Scratchpad. Clicking elsewhere lets
+/// it go behind other windows, like any window; Esc, ⌘W or the shortcut while it's in front closes it.
 final class CenterWindow: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
-    private var resignObserver: NSObjectProtocol?
-    private var keyObserver: NSObjectProtocol?
-    private var wasKey = false
     var onClose: (() -> Void)?
     var isShown: Bool { panel != nil }
 
     func toggle(size: NSSize, shadow: Bool = true, content: () -> AnyView) {
         if let p = panel {
-            // Visible: close it. Hidden by macOS (e.g. after switching apps): throw it away and open fresh.
-            if p.isVisible && p.alphaValue > 0.5 { close(); return }
+            // In front: close it. Behind other windows: bring it forward.
+            if p.isVisible && p.alphaValue > 0.5 {
+                if p.isKeyWindow && NSApp.isActive { close() } else { NSApp.activate(ignoringOtherApps: true); p.makeKeyAndOrderFront(nil) }
+                return
+            }
             p.delegate = nil; p.orderOut(nil); p.close(); cleanup()
         }
         let p = FloatingPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
@@ -345,8 +364,8 @@ final class CenterWindow: NSObject, NSWindowDelegate {
         p.backgroundColor = .clear
         p.hasShadow = shadow
         p.isMovableByWindowBackground = true
-        p.level = .floating
-        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.level = .normal
+        p.collectionBehavior = [.fullScreenAuxiliary]
         p.isReleasedWhenClosed = false
         p.hidesOnDeactivate = false   // panels hide when the app loses focus by default; we close explicitly instead
         p.delegate = self
@@ -364,17 +383,7 @@ final class CenterWindow: NSObject, NSWindowDelegate {
         p.makeKeyAndOrderFront(nil)
         NSAnimationContext.runAnimationGroup { c in c.duration = 0.14; c.timingFunction = .init(name: .easeOut); p.animator().alphaValue = 1 }
         panel = p
-        // Close when you switch to another app, but only once you've used the window: opened from a
-        // terminal, macOS can hand focus to Awake and straight back, which shouldn't close it.
-        resignObserver = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            guard let self, self.panel != nil, self.wasKey else { return }
-            self.close()
-        }
-        keyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: p, queue: .main) { [weak self] _ in
-            guard let self else { return }
-            // Count it as used only if it stays key for a moment.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { if self.panel?.isKeyWindow == true { self.wasKey = true } }
-        }
+        DockPresence.claim(self)
     }
 
     /// Fades out, then closes.
@@ -395,9 +404,8 @@ final class CenterWindow: NSObject, NSWindowDelegate {
     var contentView: NSView? { panel?.contentView }
 
     private func cleanup() {
-        panel = nil; wasKey = false; closing = false
-        for o in [resignObserver, keyObserver].compactMap({ $0 }) { NotificationCenter.default.removeObserver(o) }
-        resignObserver = nil; keyObserver = nil
+        panel = nil; closing = false
+        DockPresence.release(self)
         onClose?()
     }
 }

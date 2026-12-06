@@ -305,7 +305,7 @@ struct PaperTextView: NSViewRepresentable {
         override func drawBackground(in rect: NSRect) {
             let line = Paper.line
             NSColor(white: 0, alpha: 0.075).setFill()
-            var y = line - 6
+            var y = line - 4
             while y < rect.maxY + line {
                 if y >= rect.minY - 2 { NSRect(x: rect.minX - 60, y: y, width: rect.width + 120, height: 0.8).fill() }
                 y += line
@@ -327,7 +327,9 @@ struct PaperTextView: NSViewRepresentable {
 
     static var attributes: [NSAttributedString.Key: Any] {
         let ps = NSMutableParagraphStyle(); ps.minimumLineHeight = Paper.line; ps.maximumLineHeight = Paper.line
-        return [.font: Paper.font, .foregroundColor: Paper.ink, .paragraphStyle: ps, .baselineOffset: 2]
+        // No .baselineOffset: TextKit 2 takes it off every line's height, so the text drifts up the ruled lines.
+        // The rules are drawn 2 pt lower instead (drawBackground).
+        return [.font: Paper.font, .foregroundColor: Paper.ink, .paragraphStyle: ps]
     }
 
     func makeNSView(context: Context) -> NSScrollView {

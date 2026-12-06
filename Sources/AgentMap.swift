@@ -7,6 +7,27 @@
 import Foundation
 
 enum AgentMap {
+    /// Runs `work` for 0..<count on a thread per core, each with a large stack: decoding a deeply nested line
+    /// needs more than the 512 KB that Dispatch's worker threads get.
+    static func parallel(_ count: Int, _ work: @escaping (Int) -> Void) {
+        let lock = NSLock(), group = DispatchGroup()
+        var next = 0
+        for _ in 0..<max(1, min(count, ProcessInfo.processInfo.activeProcessorCount)) {
+            group.enter()
+            let t = Thread {
+                while true {
+                    let i: Int = lock.withLock { defer { next += 1 }; return next }
+                    guard i < count else { break }
+                    autoreleasepool { work(i) }
+                }
+                group.leave()
+            }
+            t.stackSize = 16 << 20
+            t.start()
+        }
+        group.wait()
+    }
+
     static var pageURL: URL { Awake.supportDir.appendingPathComponent("agent-map.html") }
     static let maxSessions = 400, maxStepsPerPrompt = 400
 
@@ -42,7 +63,7 @@ enum AgentMap {
         let todo = Array(files.prefix(maxSessions))
         var results = [[String: Any]?](repeating: nil, count: todo.count)
         let resultsLock = NSLock()
-        DispatchQueue.concurrentPerform(iterations: todo.count) { i in
+        parallel(todo.count) { i in
             let f = todo[i]
             var t = Transcript.parse(f.url, skipInlineSubagents: f.cowork)
             if f.cowork, let d = try? Data(contentsOf: f.url.deletingLastPathComponent().appendingPathExtension("json")),
@@ -102,7 +123,7 @@ private struct Transcript {
 
     static func parse(_ url: URL, skipInlineSubagents: Bool = false) -> Transcript {
         var t = Transcript()
-        guard let data = try? Data(contentsOf: url, options: .alwaysMapped) else { return t }
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return t }
         data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
             guard let base = raw.baseAddress else { return }
             let count = raw.count

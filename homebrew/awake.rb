@@ -1,8 +1,8 @@
 # Homebrew cask for Awake. It lives in the tap repo valerijaspasojevic/homebrew-tap as Casks/awake.rb.
 # On each release: set version, and sha256 to the value `./build.sh --zip` prints.
 cask "awake" do
-  version "1.6.0"
-  sha256 "86b715cded0639f372995386dd75e2aaf50aed8206c2eeb145bdca39c67bb6aa"
+  version "1.6.1"
+  sha256 "d7b8fbe75eebc8f5dc21ad7c060ce811dbfbb19661ae419fe8d32c9616345418"
 
   url "https://github.com/valerijaspasojevic/awake/releases/download/v#{version}/Awake.zip"
   name "Awake"

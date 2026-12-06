@@ -110,13 +110,26 @@ final class Updater {
         }.resume()
     }
 
-    /// Quits and opens the (new) app at the same path once this process has exited.
+    /// Quits and opens the (new) app at the same path. macOS starts the new copy as an app of its own (a helper
+    /// process of ours could be ended together with us, e.g. when Awake was started at login); it waits for this
+    /// process to exit before it starts (see main.swift).
     func relaunch() {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", "while /bin/kill -0 \(getpid()) 2>/dev/null; do sleep 0.2; done; /usr/bin/open \"$0\"", Bundle.main.bundlePath]
-        try? p.run()
-        NSApp.terminate(nil)
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.createsNewApplicationInstance = true
+        cfg.activates = false
+        cfg.arguments = ["--after-update", String(getpid())]
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: cfg) { _, error in
+            DispatchQueue.main.async {
+                if error != nil {
+                    // Fall back to a shell that waits for us to quit, then opens the app.
+                    let p = Process()
+                    p.executableURL = URL(fileURLWithPath: "/bin/sh")
+                    p.arguments = ["-c", "while /bin/kill -0 \(getpid()) 2>/dev/null; do sleep 0.2; done; /usr/bin/open \"$0\"", Bundle.main.bundlePath]
+                    try? p.run()
+                }
+                NSApp.terminate(nil)
+            }
+        }
     }
 
     private static func run(_ exe: String, _ args: String...) throws {

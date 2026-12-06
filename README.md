@@ -71,7 +71,9 @@ Optional, from the Awake menu:
 | **Clean Keyboard & Screen** | Turns every screen black (smudges show up best on black) and ignores every key, including media and brightness keys, for up to 2 minutes, so you can wipe both. Clicks on the black screens go nowhere. Click **Done** in the floating window or **Stop Cleaning** in the Awake menu, or press **⌃⌥⌘U**. Needs Accessibility permission. |
 | **Check for Updates…** | Shows what's new and installs the update in place. Awake also checks once a day and tells you when there's a new version; turn that off in the update window. |
 
-The shortcuts work from any app, without opening the menu. If another app already uses one, that app keeps it.
+The shortcuts work from any app, without opening the menu. Change or clear them under **Keyboard Shortcuts…** in the menu. If another app already uses one, that app keeps it.
+
+To-Do, Scratchpad and the Agent Map stay open behind your other windows when you click elsewhere. While one is open, Awake shows in the Dock and ⌘Tab, so you can get back to it (or press its shortcut).
 
 The koi in the menu bar shows what's happening:
 
@@ -163,7 +165,7 @@ For things you need for a moment and then never again: a phone number, a command
 - **Claude**: Claude Code reports your subscription's limits to its status line. **Set Up Usage Meter…** makes Awake that status line: it adds one entry to that account's `settings.json` (a backup is saved next to it). If you already had a status line, it keeps showing, because Awake runs it for you. The numbers update with each Claude Code reply.
 - **Codex**: if the Codex CLI is installed and signed in, Awake asks it for the limits every 5 minutes (`codex app-server`, read-only, with Codex's own login).
 
-`awake usage` prints Claude's numbers in the terminal. This works with subscriptions (Pro, Max, Team, Plus…).
+`awake usage` prints Claude's numbers in the terminal. If a meter stays empty, `awake usage --check` goes through each step (setup, whether Claude Code runs Awake, whether it sends limits, the Codex CLI) and says where it stops. This works with subscriptions (Pro, Max, Team, Plus…).
 
 ## Lid-closed mode
 
