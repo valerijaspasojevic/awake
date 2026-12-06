@@ -1,5 +1,5 @@
 // Posts macOS notifications from the menu bar app (the CLI asks the app to do it).
-import Foundation
+import Cocoa
 import UserNotifications
 
 enum Notifier {
@@ -8,6 +8,34 @@ enum Notifier {
         didSet { if !paused { let q = queued; queued = []; q.forEach { post($0.0, $0.1) } } }
     }
     private static var queued: [(String, String)] = []
+
+    /// Whether macOS lets Awake show notifications (false when turned off in System Settings → Notifications).
+    static private(set) var allowed = true
+
+    /// Refreshes `allowed`; macOS answers asynchronously.
+    static func refresh(_ done: (() -> Void)? = nil) {
+        UNUserNotificationCenter.current().getNotificationSettings { s in
+            DispatchQueue.main.async {
+                allowed = s.authorizationStatus != .denied && s.alertSetting != .disabled
+                done?()
+            }
+        }
+    }
+
+    /// Asks macOS for permission now (it shows its prompt the first time), then reports whether notifications can show.
+    static func ask(_ done: @escaping (Bool) -> Void) {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            refresh { done(granted && allowed) }
+        }
+    }
+
+    /// Opens Awake's page in System Settings → Notifications.
+    static func openSettings() {
+        let id = Bundle.main.bundleIdentifier ?? "io.github.valerijaspasojevic.awake"
+        if let u = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(id)") {
+            NSWorkspace.shared.open(u)
+        }
+    }
 
     static func post(_ title: String, _ body: String) {
         if paused { queued.append((title, body)); if queued.count > 3 { queued.removeFirst() }; return }

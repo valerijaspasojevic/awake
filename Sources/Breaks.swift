@@ -12,6 +12,7 @@ final class BreakReminder {
     private var timer: Timer?
     private var activeSince: Date?
     private var nextNag: Date?
+    private var nags = 0            // reminders since the last real break; the koi gets pushier
 
     /// Minutes of use before a reminder; 0 = off.
     var minutes: Int {
@@ -41,11 +42,35 @@ final class BreakReminder {
 
     private func check() {
         let now = Date(), idle = idleSeconds()
-        if idle >= Self.breakLength { activeSince = nil; nextNag = nil; return }
+        if idle >= Self.breakLength { activeSince = nil; nextNag = nil; nags = 0; return }
         if activeSince == nil { activeSince = now.addingTimeInterval(-idle) }
         let used = now.timeIntervalSince(activeSince!)
         guard used >= Double(minutes) * 60, nextNag.map({ now >= $0 }) ?? true else { return }
         nextNag = now.addingTimeInterval(Self.snooze)
-        Notifier.post("Time for a break ☕", "You've been at it for \(formatDuration(used)). Stand up, stretch, and look at something far away.")
+        let m = Self.message(nag: nags, used: formatDuration(used))
+        nags += 1
+        Notifier.post(m.0, m.1)
+    }
+
+    /// Playful, a little cheeky, and pushier each time you ignore it (every 10 minutes).
+    static func message(nag: Int, used: String) -> (String, String) {
+        let first = [
+            ("Psst. It's the koi 🐟", "\(used) without a break. Even fish stop swimming sometimes. Stand up for 5 minutes?"),
+            ("Break time! 🐟", "You've earned it: \(used) of focus. Go stretch, I'll keep your agents company."),
+            ("Your spine called 📞", "It says \(used) is a lot. Stand up, roll your shoulders, look out a window."),
+            ("Hydration check 💧", "\(used) in. Go get some water. The code will still be here, I promise."),
+            ("Quick favour?", "Look at something 6 metres away for 20 seconds. Your eyes did \(used) of work."),
+        ]
+        let again = [
+            ("Still here? 👀", "That break isn't going to take itself. 5 minutes. You can do it."),
+            ("I'm not mad, just disappointed 🐟", "\(used) and counting. One small stretch?"),
+            ("Hello? Anyone? 🐟", "The koi is circling. Stand up and it stops."),
+        ]
+        let stern = [
+            ("Okay, this is getting serious 😤", "\(used) without a break. The koi will keep asking. Forever. Just stand up."),
+            ("These reminders don't work… 🐟", "…unless you actually take the break. \(used) is a long time. Go!"),
+        ]
+        let pool = nag == 0 ? first : nag == 1 ? again : stern
+        return pool.randomElement()!
     }
 }

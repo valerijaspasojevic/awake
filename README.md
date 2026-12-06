@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="icon/AppIcon.png" width="160" alt="Awake icon: a koi drawn in blue ink with orange spots">
+  <img src="icon/app-icon.png" width="160" alt="Awake icon: a koi drawn in blue ink with orange spots">
 </p>
 
 <h1 align="center">Awake</h1>
@@ -233,7 +233,7 @@ Sources/Updater.swift    update check and in-place install
 Sources/Notifier.swift   notifications
 Sources/CLI.swift        the `awake` command
 Sources/Shared.swift     types shared by app and CLI
-icon/AppIcon.png         the app icon (build.sh turns it into Awake.icns)
+icon/app-icon.png        the app icon (build.sh turns it into Awake.icns)
 icon/menu/               the menu bar koi (template images)
 icon/doodles/, crumple/, koi/, pond.jpg …   artwork for the windows, made with ChatGPT
 icon/make_demo.sh        redraws icon/menu-demo.gif (needs ffmpeg)

@@ -11,11 +11,11 @@ swiftc -O -target arm64-apple-macos13 Sources/*.swift -o "$TMP/Awake-arm64"
 swiftc -O -target x86_64-apple-macos13 Sources/*.swift -o "$TMP/Awake-x86_64"
 lipo -create "$TMP/Awake-arm64" "$TMP/Awake-x86_64" -o "$APP/Contents/MacOS/Awake"
 
-# App icon from icon/AppIcon.png
+# App icon from icon/app-icon.png
 ICONSET=$(mktemp -d)/Awake.iconset && mkdir -p "$ICONSET"
 for s in 16 32 128 256 512; do
-  sips -z $s $s icon/AppIcon.png --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
-  sips -z $((s*2)) $((s*2)) icon/AppIcon.png --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
+  sips -z $s $s icon/app-icon.png --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
+  sips -z $((s*2)) $((s*2)) icon/app-icon.png --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
 done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/Awake.icns"
 for f in icon/holo-foil.png icon/paper-sheet.png icon/paper-ball.png icon/pond.jpg icon/koi/*.png(N) icon/crumple/*.png(N) icon/menu/*.png(N) icon/doodles/*.png(N); do [ -f "$f" ] && cp "$f" "$APP/Contents/Resources/"; done; true

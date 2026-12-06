@@ -81,6 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         updater.onFound = { r in Notifier.post("Awake \(r.version) is available", "Choose Install Update in the Awake menu.") }
         updater.start()
         breaks.start()
+        Notifier.refresh()
         breathing.onEnd = { [weak self] in self?.endBreathing() }
         tickTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in self?.tick() }
         tick()
@@ -356,6 +357,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        Notifier.refresh()      // for the next time the menu opens
         menu.removeAllItems()
         menu.addItem(label(summary, bold: true))
         if let detail, !detail.isEmpty { menu.addItem(label(detail)) }
@@ -397,6 +399,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         b.addItem(item("Off", #selector(setBreak(_:)), on: breaks.minutes == 0, tag: 0))
         for m in BreakReminder.choices { b.addItem(item("Every \(m) min of use", #selector(setBreak(_:)), on: breaks.minutes == m, tag: m)) }
         if let st = breaks.status { b.addItem(.separator()); b.addItem(label(st)) }
+        b.addItem(.separator())
+        if !Notifier.allowed {
+            b.addItem(label("Notifications are off for Awake"))
+            b.addItem(item("Turn On in System Settings…", #selector(openNotificationSettings)))
+        }
+        b.addItem(item("Send a Test Notification", #selector(testNotification)))
         menu.addItem(submenu("Break Reminder", b, on: breaks.minutes > 0))
         let br = NSMenu()
         for c in [4, 6, 8] {
@@ -557,7 +565,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     }
 
     @objc private func toggleUsageInBar() { usageInBar.toggle(); refreshIcon() }
-    @objc private func setBreak(_ sender: NSMenuItem) { breaks.minutes = sender.tag }
+    @objc private func setBreak(_ sender: NSMenuItem) {
+        breaks.minutes = sender.tag
+        // A reminder is only useful if it can show: ask now, while you're looking, not 45 minutes later.
+        if sender.tag > 0 { Notifier.ask { [weak self] ok in if !ok { self?.notificationsOffAlert() } } }
+    }
+    private func notificationsOffAlert() {
+        let a = NSAlert()
+        a.messageText = "Notifications are off for Awake"
+        a.informativeText = "Turn on Allow Notifications for Awake in System Settings → Notifications, so break reminders can show."
+        a.addButton(withTitle: "Open Settings"); a.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        if a.runModal() == .alertFirstButtonReturn { Notifier.openSettings() }
+    }
+    @objc private func openNotificationSettings() { Notifier.openSettings() }
+    @objc private func testNotification() {
+        Notifier.refresh { [weak self] in
+            if Notifier.allowed {
+                Notifier.post("Awake can notify you", "Break reminders and other notices will look like this.")
+            } else {
+                self?.notificationsOffAlert()
+            }
+        }
+    }
     @objc private func startBreathing(_ sender: NSMenuItem) {
         guard !breathing.isRunning else { return }
         Notifier.paused = true
