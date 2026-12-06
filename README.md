@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="icon/readme-icon.png" width="160" alt="Awake icon: a koi drawn in blue ink with orange spots">
+  <img src="icon/readme-koi.png" width="160" alt="Awake icon: a koi drawn in blue ink with orange spots">
 </p>
 
 <h1 align="center">Awake</h1>
