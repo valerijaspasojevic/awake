@@ -85,7 +85,7 @@ enum Usage {
             }
         }
         let line = summary(read())
-        print(line.isEmpty ? "" : "☕ \(line)")
+        print(line.isEmpty ? "" : "🐟 \(line)")
         return 0
     }
 

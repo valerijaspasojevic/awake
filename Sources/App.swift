@@ -17,12 +17,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private let breaks = BreakReminder()
     private let breathing = BreathingSession()
     private let todos = TodoPopover()
+    private let scratch = ScratchWindow()
+    private var scratchTimer: Timer?
     private var sessions: [AgentSession] = []
     private var usage: UsageSnapshot?
     private var assertionID: IOPMAssertionID = 0
     private var level: Level = .none
     private var holds: [String: Hold] = [:]
     private var agents: [AgentTracker.Agent] = []
+    private var stats = AgentStats.load()
     private var autoSince: Date?
     private var paused: String?
     private var summary = ""
@@ -64,6 +67,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         d.register(defaults: ["agentMode": true, "ignoreIdle": true, "pluggedInOnly": true, "maxHours": 12, "agentScreen": false,
                               "pauseWhenHot": true, "autoUpdateCheck": true, "usageInBar": true])
         UNUserNotificationCenter.current().delegate = self
+        // Wipe the scratchpad once it has expired, even if you never open it again.
+        _ = ScratchStore.load()
+        scratchTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { _ in _ = ScratchStore.load() }
         let menu = NSMenu(); menu.delegate = self
         statusItem.menu = menu
 
@@ -72,7 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         keyboardLock.onChange = { [weak self] in self?.refreshIcon() }
         if d.bool(forKey: "jiggle") { startJiggle(prompt: false) }
         NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.update() }
-        updater.onFound = { r in Notifier.post("Awake \(r.version) is available", "Choose Install Update in the ☕ menu.") }
+        updater.onFound = { r in Notifier.post("Awake \(r.version) is available", "Choose Install Update in the Awake menu.") }
         updater.start()
         breaks.start()
         breathing.onEnd = { [weak self] in self?.endBreathing() }
@@ -95,6 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     private func tick() {
         agents = agentMode ? tracker.scan(watched: watched, ignoreIdle: ignoreIdle) : []
+        if agentMode, stats.record(agents.map { ($0.pid, $0.name) }) { stats.save() }
         sessions = Sessions.list(agents: agents)
         usage = Usage.read()
         watchCPU()
@@ -222,7 +229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         if LidMode.set(want) { lidApplied = want; return }
         if want {
             lidMode = false; lidNote = nil
-            Notifier.post("Lid-closed mode is off", "Awake couldn't change the lid setting. Turn it on again from the ☕ menu.")
+            Notifier.post("Lid-closed mode is off", "Awake couldn't change the lid setting. Turn it on again from the Awake menu.")
         } else {
             lidApplied = false
             Notifier.post("Couldn't turn lid sleep back on", "Run this in Terminal: sudo pmset -a disablesleep 0")
@@ -280,6 +287,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             holds[c.name ?? "task"] = nil
         case "todo-open":
             showTodos()
+        case "note-open":
+            showScratchpad()
         case "notify":
             Notifier.post(c.name ?? "Awake", c.values?.first ?? "")
         case "agent-mode":
@@ -311,16 +320,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     // MARK: Menu
 
+    private static var koiCache: [String: NSImage] = [:]
+    private static func menuKoi(_ name: String) -> NSImage? {
+        if let i = koiCache[name] { return i }
+        guard let url = Bundle.main.url(forResource: name, withExtension: "png"), let img = NSImage(contentsOf: url),
+              let rep = img.representations.first else { return nil }
+        img.size = NSSize(width: CGFloat(rep.pixelsWide) / 2, height: CGFloat(rep.pixelsHigh) / 2)   // drawn at 2x
+        img.isTemplate = true
+        img.accessibilityDescription = "Awake"
+        koiCache[name] = img
+        return img
+    }
+
     private func refreshIcon() {
-        let symbol: String
+        // The koi: an outline when the Mac may sleep, spotted while keeping it awake, solid when the screen stays on too.
+        let koi: String, symbol: String
         switch level {
-        case .none: symbol = "cup.and.saucer"
-        case .system: symbol = "cup.and.heat.waves.fill"
-        case .display: symbol = "cup.and.saucer.fill"
+        case .none: koi = "koi-menu-outline"; symbol = "cup.and.saucer"
+        case .system: koi = "koi-menu-spots"; symbol = "cup.and.heat.waves.fill"
+        case .display: koi = "koi-menu-filled"; symbol = "cup.and.saucer.fill"
         }
         let locked = keyboardLock.isLocked
-        statusItem.button?.image = NSImage(systemSymbolName: locked ? "keyboard.badge.ellipsis" : symbol, accessibilityDescription: "Awake")
-            ?? NSImage(systemSymbolName: symbol, accessibilityDescription: "Awake")
+        statusItem.button?.image = locked ? NSImage(systemSymbolName: "keyboard.badge.ellipsis", accessibilityDescription: "Awake")
+            : (Self.menuKoi(koi) ?? NSImage(systemSymbolName: symbol, accessibilityDescription: "Awake"))
         statusItem.button?.toolTip = locked ? "Awake: keyboard locked for cleaning" : "Awake: " + summary
         if usageInBar, let w = usage?.fiveHour {
             statusItem.length = NSStatusItem.variableLength
@@ -363,11 +385,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         menu.addItem(submenu("Agent Settings", s))
         if let i = sessionsMenuItem() { menu.addItem(i) }
         menu.addItem(usageMenuItem())
+        menu.addItem(statsMenuItem())
         menu.addItem(.separator())
 
         // For you: to-dos (yours and your agents'), break reminder and box breathing.
         let openTodos = TodoStore.load().filter { !$0.done }.count
         menu.addItem(item(openTodos == 0 ? "To-Do" : "To-Do · \(openTodos) open", #selector(showTodos), key: "t"))
+        let note = ScratchStore.load()
+        menu.addItem(item(note.text.isEmpty ? "Scratchpad" : "Scratchpad · \(ScratchStore.expiryText(note))", #selector(showScratchpad), key: "n"))
         let b = NSMenu()
         b.addItem(item("Off", #selector(setBreak(_:)), on: breaks.minutes == 0, tag: 0))
         for m in BreakReminder.choices { b.addItem(item("Every \(m) min of use", #selector(setBreak(_:)), on: breaks.minutes == m, tag: m)) }
@@ -420,6 +445,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     @objc private func togglePluggedIn() { pluggedInOnly.toggle(); update() }
     @objc private func togglePauseWhenHot() { pauseWhenHot.toggle(); update() }
     /// A small capsule filled to `percent`: green, orange from 70%, red from 90%.
+    /// "Agent Stats · 5 this week", with this week, the weekly average, all time and the last 12 weeks.
+    private func statsMenuItem() -> NSMenuItem {
+        let s = stats.summary()
+        let sub = NSMenu()
+        sub.addItem(label("This week  \(s.thisWeek)"))
+        sub.addItem(label("Weekly average  " + (s.weeklyAverage < 10 ? String(format: "%.1f", s.weeklyAverage) : "\(Int(s.weeklyAverage.rounded()))")))
+        sub.addItem(label("All time  \(s.total)" + (s.since.map { "  · since \(AgentStats.sinceText($0))" } ?? "")))
+        if s.total > 0 {
+            let chart = label("Last 12 weeks")
+            chart.image = weeksChart(s.lastWeeks)
+            sub.addItem(chart)
+        }
+        if s.byAgent.count > 1 {
+            sub.addItem(.separator())
+            for (name, n) in s.byAgent { sub.addItem(label("\(name)  \(n)")) }
+        }
+        sub.addItem(.separator())
+        sub.addItem(label("Counted from your Claude Code and Codex history,"))
+        sub.addItem(label("then each agent Awake sees start"))
+        return submenu("Agent Stats · \(s.thisWeek) this week", sub)
+    }
+
+    /// Small bars, one per week, this week on the right.
+    private func weeksChart(_ weeks: [Int]) -> NSImage {
+        NSImage(size: NSSize(width: 96, height: 16), flipped: false) { r in
+            let top = max(1, weeks.max() ?? 1), w = r.width / CGFloat(weeks.count)
+            for (i, n) in weeks.enumerated() {
+                (i == weeks.count - 1 ? NSColor.controlAccentColor : NSColor.secondaryLabelColor).setFill()
+                let h = max(1.5, r.height * CGFloat(n) / CGFloat(top))
+                NSBezierPath(roundedRect: NSRect(x: CGFloat(i) * w + 1, y: 0, width: w - 2, height: h), xRadius: 1, yRadius: 1).fill()
+            }
+            return true
+        }
+    }
+
     private func usageBar(_ percent: Double) -> NSImage {
         NSImage(size: NSSize(width: 64, height: 8), flipped: false) { r in
             NSColor.tertiaryLabelColor.setFill()
@@ -526,8 +586,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
     }
 
+    @objc private func showScratchpad() {
+        DispatchQueue.main.async { [weak self] in self?.scratch.toggle() }
+    }
+
     @objc private func showTodos() {
-        // Let the menu close first, then open the popover under the ☕.
+        // Let the menu close first, then open the popover under the koi.
         DispatchQueue.main.async { [weak self] in
             guard let self, let button = self.statusItem.button else { return }
             self.todos.show(from: button) { [weak self] in self?.copyTodoInstructions() }
@@ -548,14 +612,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         let a = NSAlert()
         a.messageText = "Show your Claude usage limits?"
         a.informativeText = "Claude Code reports your plan's 5-hour and weekly limits to its status line. Awake becomes that status line "
-            + "(in ~/.claude/settings.json, with a backup saved next to it) and shows the numbers in the ☕ menu.\n\n"
+            + "(in ~/.claude/settings.json, with a backup saved next to it) and shows the numbers in the Awake menu.\n\n"
             + "If you already have a status line, it keeps showing: Awake runs it for you.\n\n"
             + "Works with Claude subscriptions (Pro, Max, Team). Nothing leaves your Mac."
         a.addButton(withTitle: "Set Up"); a.addButton(withTitle: "Cancel")
         NSApp.activate(ignoringOtherApps: true)
         guard a.runModal() == .alertFirstButtonReturn, let exe = Bundle.main.executablePath else { return }
         if let err = Usage.setUp(executable: exe) { show("Couldn't set up the usage meter", err) }
-        else { show("Usage meter is set up", "Your limits appear in the ☕ menu after Claude's next reply. Claude Code sessions that were already open may need a restart.") }
+        else { show("Usage meter is set up", "Your limits appear in the Awake menu after Claude's next reply. Claude Code sessions that were already open may need a restart.") }
     }
     @objc private func setLimit(_ sender: NSMenuItem) { maxHours = sender.tag; update() }
     @objc private func openGitHub() { NSWorkspace.shared.open(Awake.repoURL) }

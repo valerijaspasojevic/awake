@@ -1,4 +1,4 @@
-// Draws the README demo frames (menu bar + Awake menu in three states) as PNGs.
+// Draws the README demo frames (menu bar + Awake menu in three states) as PNGs. Run it from icon/.
 // Usage: swift icon/make_demo.swift OUTDIR   then see build_demo.sh for the GIF.
 import Cocoa
 
@@ -25,8 +25,10 @@ func menu(summary: String, detail: String?, lid: String?, keepAwake: Bool, lidOn
           .item("Agent Settings", check: false, key: nil, sub: true),
           .item(sessions, check: false, key: nil, sub: true),
           .item("Claude Usage · 5h 42%", check: false, key: nil, sub: true),
+          .item("Agent Stats · 5 this week", check: false, key: nil, sub: true),
           .sep,
           .item("To-Do · 2 open", check: false, key: "⌘ T", sub: false),
+          .item("Scratchpad · clears in 23 h", check: false, key: "⌘ N", sub: false),
           .item("Break Reminder", check: true, key: nil, sub: true),
           .item("Box Breathing", check: false, key: nil, sub: true),
           .sep,
@@ -41,15 +43,17 @@ func menu(summary: String, detail: String?, lid: String?, keepAwake: Bool, lidOn
 
 let working = "Sessions · 1 needs you, 2 working"
 let states = [
-    State(symbol: "cup.and.saucer", caption: "No agent working: your Mac sleeps normally",
+    State(symbol: "koi-menu-outline", caption: "No agent working: your Mac sleeps normally",
           rows: menu(summary: "Off: Mac sleeps normally", detail: "Watching for agents", lid: nil, keepAwake: false, lidOn: true,
-                     sessions: "Sessions · 1 idle")),
-    State(symbol: "cup.and.heat.waves.fill", caption: "Agents are working: the Mac stays awake, the screen can sleep",
+                     sessions: "Sessions · 1 idle"),
+          submenu: ("Agent Stats · 5 this week", [.info("This week  5"), .info("Weekly average  7.7"), .info("All time  284  · since 28 Mar"),
+                                                 .sep, .info("codex  244"), .info("claude  40")])),
+    State(symbol: "koi-menu-spots", caption: "Agents are working: the Mac stays awake, the screen can sleep",
           rows: menu(summary: "2 agents working (claude, codex)", detail: "Screen can turn off, Mac stays awake", lid: "Safe to close the lid", keepAwake: false, lidOn: true,
                      sessions: working),
           submenu: (working, [.session("api — needs you · 2 min · 1% CPU", .systemOrange), .session("website — working · 14 min · 38% CPU", .systemGreen),
                               .session("docs — working · 3 min · 12% CPU", .systemGreen)])),
-    State(symbol: "cup.and.saucer.fill", caption: "Keep Awake: the Mac and screen stay on",
+    State(symbol: "koi-menu-filled", caption: "Keep Awake: the Mac and screen stay on",
           rows: menu(summary: "Keeping awake", detail: "1 agent working (claude)", lid: "Safe to close the lid", keepAwake: true, lidOn: true,
                      sessions: "Sessions · 1 working"),
           submenu: ("Claude Usage · 5h 42%", [.mono("5-hour  42%  · resets 18:00", 42), .mono("Weekly  18%  · resets Tue 09:00", 18),
@@ -63,6 +67,17 @@ func text(_ s: String, _ size: CGFloat, _ color: NSColor, weight: NSFont.Weight 
 func symbol(_ name: String, size: CGFloat, color: NSColor) -> NSImage {
     let cfg = NSImage.SymbolConfiguration(pointSize: size, weight: .regular).applying(.init(paletteColors: [color]))
     return NSImage(systemSymbolName: name, accessibilityDescription: nil)!.withSymbolConfiguration(cfg)!
+}
+
+/// The menu bar koi (icon/menu/*.png, black templates drawn at 2x), in white like a real menu bar item.
+func koi(_ name: String) -> NSImage {
+    let src = NSImage(contentsOfFile: "menu/\(name).png")!
+    let size = NSSize(width: src.size.width / 2, height: src.size.height / 2)
+    return NSImage(size: size, flipped: false) { r in
+        src.draw(in: r)
+        NSColor.white.set(); r.fill(using: .sourceAtop)
+        return true
+    }
 }
 
 func render(_ st: State, open: Bool, to url: URL) {
@@ -79,7 +94,7 @@ func render(_ st: State, open: Bool, to url: URL) {
     NSGradient(colors: [NSColor(red: 0.16, green: 0.13, blue: 0.30, alpha: 1), NSColor(red: 0.42, green: 0.24, blue: 0.38, alpha: 1),
                         NSColor(red: 0.85, green: 0.55, blue: 0.42, alpha: 1)])!.draw(in: NSRect(x: 0, y: 0, width: W, height: H), angle: -60)
 
-    // Menu bar with a few neutral placeholder icons, so Awake's cup sits among others.
+    // Menu bar with a few neutral placeholder icons, so Awake's koi sits among others.
     NSColor(white: 0.08, alpha: 0.55).setFill(); NSRect(x: 0, y: 0, width: W, height: barH).fill()
     if open {
         NSColor(white: 1, alpha: 0.22).setFill()
@@ -88,7 +103,7 @@ func render(_ st: State, open: Bool, to url: URL) {
     func flipped(_ img: NSImage, at p: NSPoint) {
         img.draw(in: NSRect(origin: p, size: img.size), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
-    let cup = symbol(st.symbol, size: 14, color: .white)
+    let cup = koi(st.symbol)
     flipped(cup, at: NSPoint(x: iconX + 9 - cup.size.width / 2, y: barH / 2 - cup.size.height / 2))
     NSAttributedString(string: st.percent, attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular), .foregroundColor: NSColor.white])
         .draw(at: NSPoint(x: iconX + 20, y: 5))

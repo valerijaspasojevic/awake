@@ -4,7 +4,7 @@ import Foundation
 import IOKit.pwr_mgt
 
 enum CLI {
-    static let commands: Set<String> = ["help", "--help", "-h", "version", "--version", "status", "on", "off", "run", "wait", "hold", "release", "hook", "agents", "usage", "statusline", "todo"]
+    static let commands: Set<String> = ["help", "--help", "-h", "version", "--version", "status", "on", "off", "run", "wait", "hold", "release", "hook", "agents", "usage", "statusline", "todo", "note", "stats"]
 
     static let usage = """
     awake: keep your Mac awake while you (or your AI agents) work.
@@ -25,14 +25,17 @@ enum CLI {
       awake agents add|remove NAME... Change which process names count as agents
       awake agents reset              Back to the default list
       awake agents on|off             Turn agent mode on or off
-      awake todo [list] [--all] [--json]  Your to-do list (shared with the ☕ menu)
+      awake todo [list] [--all] [--json]  Your to-do list (shared with the Awake menu)
       awake todo add TEXT...          Add a to-do (agents: this shows who added it, and in which project)
       awake todo done|undo|rm ID...   Tick off, reopen or delete to-dos
       awake todo clear                Remove completed to-dos
       awake todo open                 Open the to-do window
+      awake note [add TEXT | -]       Show the scratchpad, or add a line to it (- reads stdin)
+      awake note clear|open           Empty the scratchpad, or open its window
+      awake stats [--json]            How many agent sessions you've run: this week, weekly average, all time
       awake usage [--json]            Claude usage limits (5-hour and weekly), as last reported by Claude Code
       awake hook start|end            For Claude Code hooks (reads the hook's JSON on stdin)
-      awake statusline                For Claude Code's status line (set up from the ☕ menu)
+      awake statusline                For Claude Code's status line (set up from the Awake menu)
       awake version
 
     The screen may turn off while agents, holds and `run` keep the Mac awake (use --screen to keep it on).
@@ -70,6 +73,21 @@ enum CLI {
         case "statusline": return Usage.statusline()
         case "usage": return usage(json: args.contains("--json"))
         case "todo": return todo(args)
+        case "note": return note(args)
+        case "stats":
+            let s = AgentStats.load().summary()
+            if args.contains("--json") {
+                let o: [String: Any] = ["thisWeek": s.thisWeek, "weeklyAverage": (s.weeklyAverage * 10).rounded() / 10, "total": s.total,
+                                        "byAgent": Dictionary(uniqueKeysWithValues: s.byAgent), "last12Weeks": s.lastWeeks]
+                print(String(decoding: try! JSONSerialization.data(withJSONObject: o, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self))
+            } else {
+                print("This week       \(s.thisWeek)")
+                print("Weekly average  " + String(format: "%.1f", s.weeklyAverage))
+                print("All time        \(s.total)" + (s.since.map { "  (since \(AgentStats.sinceText($0)))" } ?? ""))
+                for (name, n) in s.byAgent { print("  \(name)  \(n)") }
+                print("Last 12 weeks   " + s.lastWeeks.map(String.init).joined(separator: " "))
+            }
+            return 0
 
         case "agents":
             switch args.first {
@@ -99,7 +117,7 @@ enum CLI {
             return json ? 0 : 1
         }
         if json { print(String(decoding: try! Awake.encoder.encode(s), as: UTF8.self)); return 0 }
-        print("\(s.awake ? "☕ Awake" : "💤 Not keeping awake"): \(s.summary)")
+        print("\(s.awake ? "🐟 Awake" : "💤 Not keeping awake"): \(s.summary)")
         if s.awake { print("   Screen: \(s.screenOn ? "stays on" : "can turn off")") }
         if s.lidMode == true { print("   Lid: \(s.lidCanClose == true ? "can be closed, the Mac keeps running" : "closing it sleeps the Mac")") }
         if s.manual { print("   Keep Awake: on\(s.manualUntil.map { " until \(formatTime($0))" } ?? "")") }
@@ -151,6 +169,36 @@ enum CLI {
         }
     }
 
+    private static func note(_ args: [String]) -> Int32 {
+        var args = args
+        let sub = args.isEmpty ? "show" : args.removeFirst()
+        switch sub {
+        case "show", "cat":
+            let n = ScratchStore.load()
+            if n.text.isEmpty { print("The scratchpad is empty."); return 0 }
+            print(n.text)
+            FileHandle.standardError.write(Data("(\(ScratchStore.expiryText(n)))\n".utf8))
+            return 0
+        case "add":
+            var text = args.joined(separator: " ")
+            if text.isEmpty || text == "-" {
+                guard isatty(0) == 0 else { return fail("Usage: awake note add TEXT   (or pipe text in: … | awake note add -)") }
+                text = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
+                    .trimmingCharacters(in: .newlines)
+            }
+            guard !text.isEmpty else { return fail("Nothing to add.") }
+            ScratchStore.append(text)
+            print("Added to the scratchpad (\(ScratchStore.expiryText(ScratchStore.load()))).")
+            return 0
+        case "clear":
+            ScratchStore.clear(); return 0
+        case "open":
+            return send(Command(action: "note-open")) != nil ? 0 : fail(noApp)
+        default:
+            return fail("Usage: awake note [add TEXT | add - | clear | open]")
+        }
+    }
+
     private static func todoLine(_ t: Todo) -> String {
         var meta: [String] = []
         if let s = t.source { meta.append(s + (t.project.map { " · \($0)" } ?? "")) }
@@ -174,7 +222,7 @@ enum CLI {
     private static func usage(json: Bool) -> Int32 {
         guard let u = Usage.read(), !u.isEmpty else {
             if json { print("{}"); return 0 }
-            print("No Claude usage yet. Choose Claude Usage → Set Up Usage Meter… in the ☕ menu; it shows after Claude's next reply.")
+            print("No Claude usage yet. Choose Claude Usage → Set Up Usage Meter… in the Awake menu; it shows after Claude's next reply.")
             return 1
         }
         if json { print(String(decoding: try! Awake.encoder.encode(u), as: UTF8.self)); return 0 }
@@ -364,7 +412,7 @@ enum CLI {
 
     private static func report(_ s: Status?) -> Int32 {
         guard let s else { return fail(noApp) }
-        print("\(s.awake ? "☕" : "💤") \(s.summary)")
+        print("\(s.awake ? "🐟" : "💤") \(s.summary)")
         return 0
     }
 

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="icon/Awake.png" width="160" alt="Awake icon: a hand-drawn coffee cup">
+  <img src="icon/Awake.png" width="160" alt="Awake icon: a koi drawn in blue ink with orange spots">
 </p>
 
 <h1 align="center">Awake</h1>
@@ -10,7 +10,7 @@ A tiny, free, open-source menu bar app. No dependencies, no tracking. The only n
 <p align="center"><a href="https://github.com/valerijaspasojevic/awake/releases/latest/download/Awake.zip"><b>⬇ Download Awake for macOS</b></a><br>
 <sub>macOS 13+ · Apple Silicon & Intel · or <code>brew install --cask valerijaspasojevic/tap/awake</code></sub></p>
 
-<p align="center"><img src="icon/demo.gif" width="720" alt="The Awake menu: off while no agent works, a steaming cup while Claude works, a full cup with Keep Awake on"></p>
+<p align="center"><img src="icon/demo.gif" width="720" alt="The Awake menu: an outlined koi while no agent works, a spotted koi while agents work, a solid koi with Keep Awake on"></p>
 
 ---
 
@@ -23,16 +23,17 @@ You start Claude Code, Codex or another agent on a big task, walk away, and your
 - **Keep running with the lid closed** (optional): close your MacBook and let the agents finish.
 - **Safety limits**: by default, agent mode only runs while you're plugged in, stops after 12 hours, and pauses if the Mac runs hot.
 - **Sessions** lists every running agent with its project and status (working, needs you, idle). Click one to jump to its terminal.
-- The **Claude usage meter** shows your 5-hour and weekly limits, in the menu and next to the ☕.
+- The **Claude usage meter** shows your 5-hour and weekly limits, in the menu and next to the koi.
+- **Agent stats**: how many agent sessions you've run this week, on average per week, and all time.
 - A **to-do list** you share with your agents: they add what they need from you (a review, a decision), and it shows who asked and in which project.
 - A **command-line tool** (`awake`) lets scripts and agents control it.
 
-It also does the classic jobs: **Keep Awake** on demand or for a set time, an optional **Jiggle Mouse** that keeps chat apps showing you as *Active*, **Clean Keyboard & Screen** for wiping your Mac, and things for you: a **To-Do** list, a **Break Reminder** and **Box Breathing**.
+It also does the classic jobs: **Keep Awake** on demand or for a set time, an optional **Jiggle Mouse** that keeps chat apps showing you as *Active*, **Clean Keyboard & Screen** for wiping your Mac, and things for you: a **To-Do** list, a **Scratchpad** for notes that clear themselves, a **Break Reminder** and **Box Breathing** by a koi pond.
 
 ## Install
 
 1. Download **[Awake.zip](https://github.com/valerijaspasojevic/awake/releases/latest/download/Awake.zip)**, unzip it and drag **Awake** into your **Applications** folder.
-2. Open it. A ☕ appears in your menu bar. That's it.
+2. Open it. A little koi appears in your menu bar. That's it.
 
 > **First launch:** Awake is free and not notarized by Apple, so macOS says it *"could not verify"* the app.
 > Click **Done**, open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to Awake.
@@ -46,7 +47,7 @@ brew trust valerijaspasojevic/tap    # Homebrew 7+ asks you to trust taps outsid
 brew install --cask awake            # also installs the `awake` command
 ```
 
-Optional, from the ☕ menu:
+Optional, from the Awake menu:
 - **Open at Login** to start Awake automatically.
 - **Install Command Line Tool…** adds the `awake` command (asks for your password once).
 
@@ -60,20 +61,22 @@ Optional, from the ☕ menu:
 | **Agent Settings** | Keep Screen On · Ignore Idle Agents · Only When Plugged In · Pause When Mac Runs Hot · Stop After (4–24 h or no limit) · Watched Agents. |
 | **Sessions** | The row says how many agents need you, are working or are idle. Its submenu has one line per agent: project folder, status, for how long, and CPU use. Click one to bring its terminal to the front (in Terminal and iTerm2 it also selects the right tab). |
 | **Claude Usage** | The row shows your 5-hour usage; its submenu has the 5-hour and weekly limits with when they reset, and *Show in Menu Bar* (see [below](#claude-usage-meter)). |
-| **To-Do** (⌘T) | Your to-do list in a small window in the middle of the screen: type and press Return to add, click the circle to tick off. Items your agents add show which agent and project they came from (see [below](#to-do-list)). |
+| **Agent Stats** | How many agent sessions you've run this week, your weekly average and the all-time total, with a small chart of the last 12 weeks (see [below](#agent-stats)). |
+| **To-Do** (⌘T) | Your to-do list on a sheet of notepad paper in the middle of the screen: type and press Return to add, click the circle to tick it off with a pen. Items your agents add type themselves in and show which agent and project they came from (see [below](#to-do-list)). |
+| **Scratchpad** (⌘N) | A sheet for quick notes you don't need to keep: a phone number, a command, a shopping list. It clears itself after an hour, a day or a week (or never), and **throw away** crumples it up and tosses it in the Trash (see [below](#scratchpad)). |
 | **Break Reminder** | After 30, 45, 60 or 90 minutes of typing, clicking or scrolling, a gentle nudge to stand up. Five minutes away counts as a break and starts the count again. |
-| **Box Breathing** | A calm full-screen exercise: breathe in 4 s, hold 4 s, out 4 s, hold 4 s, for 4, 6 or 8 cycles, with a timer. Awake's notifications wait until you're done. To silence other apps too, make two shortcuts (Awake shows how): *Awake Focus On* and *Awake Focus Off*, which turn Do Not Disturb on and off. Esc or **Done** stops it. |
+| **Box Breathing** | A calm full-screen exercise over an illustrated koi pond: breathe in 4 s, hold 4 s, out 4 s, hold 4 s, for 4, 6 or 8 cycles, with a timer. The light on the water and the koi move while you breathe and rest while you hold. Awake's notifications wait until you're done. To silence other apps too, make two shortcuts (Awake shows how): *Awake Focus On* and *Awake Focus Off*, which turn Do Not Disturb on and off. Esc or **Done** stops it. |
 | **Jiggle Mouse** | When you've been idle for ~25 s, nudges the pointer 1 px and back. Needs Accessibility permission (macOS asks the first time). |
-| **Clean Keyboard & Screen** | Turns every screen black (smudges show up best on black) and ignores every key, including media and brightness keys, for up to 2 minutes, so you can wipe both. Clicks on the black screens go nowhere. Click **Done** in the floating window or **Stop Cleaning** in the ☕ menu, or press **⌃⌥⌘U**. Needs Accessibility permission. |
+| **Clean Keyboard & Screen** | Turns every screen black (smudges show up best on black) and ignores every key, including media and brightness keys, for up to 2 minutes, so you can wipe both. Clicks on the black screens go nowhere. Click **Done** in the floating window or **Stop Cleaning** in the Awake menu, or press **⌃⌥⌘U**. Needs Accessibility permission. |
 | **Check for Updates…** | Shows what's new and installs the update in place. Awake also checks once a day and tells you when there's a new version; turn that off in the update window. |
 
-The ☕ icon shows what's happening:
+The koi in the menu bar shows what's happening:
 
 | Icon | Meaning |
 |---|---|
-| outlined cup | not keeping awake (or paused, e.g. on battery) |
-| cup with steam | agents or tasks are working: Mac stays awake, screen may turn off |
-| filled cup | Keep Awake is on: Mac and screen stay on |
+| outlined koi | not keeping awake (or paused, e.g. on battery) |
+| koi with spots | agents or tasks are working: Mac stays awake, screen may turn off |
+| solid koi | Keep Awake is on: Mac and screen stay on |
 
 ## Agent mode
 
@@ -104,11 +107,15 @@ Each hook takes a few milliseconds. If Claude Code crashes, the hold ends with i
 - If the Mac has been **running hot** for 10 minutes (macOS reports its thermal state as serious or critical), Awake tells you, and agents and holds stop keeping it awake so it can cool down and sleep. Turn off **Agent Settings → Pause When Mac Runs Hot** to only get the notification. *Keep Awake* and `awake run` stay on, because you asked for them.
 - If one agent keeps more than **2 CPU cores** busy for 30 minutes straight, Awake tells you once: it may be stuck in a loop.
 
+## Agent stats
+
+**Agent Stats** in the menu counts your agent sessions: this week, your weekly average and all time, per agent, with a chart of the last 12 weeks. The first time, Awake counts the sessions already in your agents' own history (Claude Code's `~/.claude/projects` and Codex's `~/.codex/sessions`); from then on it counts every agent it sees start. `awake stats` prints the same numbers (`--json` for scripts). The counts stay in `~/Library/Application Support/Awake/agent-stats.json`, and nothing leaves your Mac.
+
 ## To-do list
 
-<p align="center"><img src="icon/todo.png" width="360" alt="The Awake to-do window: items added by claude and codex show a chip with the agent and project"></p>
+<p align="center"><img src="icon/todo.png" width="300" alt="The Awake to-do window, on notepad paper: items added by claude and codex are typewritten and show the agent and project"> <img src="icon/todo-done.png" width="300" alt="When everything is done, a holographic DONE seal appears and tilts toward the pointer"></p>
 
-You add to-dos in the window (☕ → **To-Do**, or `awake todo open`). Your agents add them from the command line, and Awake notes which agent and which project each one came from:
+You add to-dos in the window (Awake menu → **To-Do**, or `awake todo open`). They're written in ink; tick one off and a pen draws the tick and strikes it through. Your agents add them from the command line: their items type themselves onto the page, and Awake notes which agent and which project each one came from. When everything is done, a holographic **DONE** seal appears, and it catches the light as you move the pointer over it.
 
 ```sh
 awake todo add "Review the migration before merging"   # run by an agent: shows "claude · api"
@@ -116,7 +123,23 @@ awake todo                                              # list open to-dos
 awake todo done 3                                       # tick one off (also: undo, rm, clear)
 ```
 
-To make your agents use it, click **Copy agent instructions** at the bottom of the window and paste the text into your `CLAUDE.md` or `AGENTS.md`. It tells them to add a to-do whenever they leave something for you to do. The list is a plain JSON file in `~/Library/Application Support/Awake/`, and nothing leaves your Mac.
+To make your agents use it, click **copy instructions** at the bottom of the window and paste the text into your `CLAUDE.md` or `AGENTS.md`. It tells them to add a to-do whenever they leave something for you to do. The list is a plain JSON file in `~/Library/Application Support/Awake/`, and nothing leaves your Mac.
+
+## Scratchpad
+
+<p align="center"><img src="icon/scratchpad.png" width="300" alt="The Awake scratchpad: a sheet of ruled notepad paper with a few quick notes and a hand-drawn doodle in the corner"></p>
+
+For things you need for a moment and then never again: a phone number, a command you're about to run, a list for the shop. Open it from the menu (⌘N) or with `awake note open`, and just type; it saves as you go. Each time you open it there's a different coloured-pencil doodle in the corner, from Japan, Berlin, Belgrade or Cagliari.
+
+- It **clears itself**: click **keep 1 day** at the bottom to switch between 1 hour, 1 day, 1 week and keep until you clear it.
+- **throw away** crumples the page into a ball and throws it into the Trash in your Dock. Closing the window folds the sheet away.
+- Agents and scripts can use it too: `awake note add "…"` adds a line, `echo … | awake note add -` reads it from stdin, `awake note` prints it, `awake note clear` empties it.
+
+## Box breathing
+
+<p align="center"><img src="icon/breathing.jpg" width="720" alt="Box breathing over an illustrated koi pond: a glowing lily-pad orb with the countdown, Breathe in, and four step markers"></p>
+
+**Box Breathing** fills the screen with a koi pond. The orb grows as you breathe in and shrinks as you breathe out. The light on the water and the koi move while you breathe and come to rest while you hold, so the pond breathes with you.
 
 ## Claude usage meter
 
@@ -129,7 +152,7 @@ The numbers appear after Claude's next reply. Awake tells you when a limit passe
 A MacBook goes to sleep when you close its lid, whatever apps ask. **Keep Running With Lid Closed** changes that, but only while Awake is keeping the Mac awake (Keep Awake, a working agent, a hold or `awake run`). As soon as nothing needs it, or you quit Awake, closing the lid sleeps the Mac again.
 
 - The first time, Awake asks for your password to install a one-line rule in `/etc/sudoers.d/awake`. The rule lets it run exactly two commands without asking again: `pmset -a disablesleep 1` and `pmset -a disablesleep 0`.
-- For safety, closing the lid sleeps the Mac anyway while it is **running hot** or the **battery is below 20%**. The ☕ menu says *Safe to close the lid* when it isn't going to sleep.
+- For safety, closing the lid sleeps the Mac anyway while it is **running hot** or the **battery is below 20%**. The Awake menu says *Safe to close the lid* when it isn't going to sleep.
 - A closed MacBook cools less well. Leave it on a desk, never in a bag.
 - To remove the permission: `sudo rm /etc/sudoers.d/awake`. If Awake ever crashes with lid sleep off, opening it again turns lid sleep back on (or run `sudo pmset -a disablesleep 0`).
 
@@ -154,6 +177,8 @@ awake release backup
 
 awake todo add "Check the deploy"   # add to your to-do list (agents too)
 awake todo                    # open to-dos; awake todo done 3 ticks one off
+awake note add "+44 20 7946 0000"   # add a line to the scratchpad (awake note prints it)
+awake stats                   # agent sessions: this week, weekly average, all time
 awake usage                   # Claude 5-hour and weekly limits
 awake agents                  # watched names + detected agents with CPU use
 awake agents add my-agent
@@ -196,15 +221,21 @@ Sources/LidMode.swift    lid-closed mode (pmset disablesleep)
 Sources/Sessions.swift   the session list and jumping to a terminal
 Sources/Usage.swift      Claude usage meter (`awake statusline`)
 Sources/Todos.swift      the to-do list (shared by app and CLI)
-Sources/TodoPanel.swift  the to-do window
+Sources/TodoPanel.swift  the to-do window and its DONE seal
+Sources/Scratchpad.swift the scratchpad: paper, doodles, crumple and fold
+Sources/TrashThrow.swift throwing the crumpled page into the Dock's Trash
+Sources/PanelStyle.swift shared look of the paper windows
+Sources/AgentStats.swift agent session counts
 Sources/Breaks.swift     break reminder
-Sources/Breathing.swift  box breathing
+Sources/Breathing.swift  box breathing and the koi pond
 Sources/KeyboardLock.swift  Clean Keyboard & Screen
 Sources/Updater.swift    update check and in-place install
 Sources/Notifier.swift   notifications
 Sources/CLI.swift        the `awake` command
 Sources/Shared.swift     types shared by app and CLI
-icon/make_icon.swift     draws the hand-drawn icon in code
+icon/Awake.png           the app icon (build.sh turns it into Awake.icns)
+icon/menu/               the menu bar koi (template images)
+icon/doodles/, crumple/, koi/, pond.jpg …   artwork for the windows, made with ChatGPT
 icon/make_demo.sh        redraws icon/demo.gif (needs ffmpeg)
 homebrew/awake.rb        the Homebrew cask (copied to the tap on each release)
 ```
