@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Rebuilds icon/demo.gif from the frames drawn by make_demo.swift. Needs ffmpeg.
+# Rebuilds icon/menu-demo.gif from the frames drawn by make_demo.swift. Needs ffmpeg.
 set -e
 cd "$(dirname "$0")"
 F=$(mktemp -d)
@@ -10,6 +10,6 @@ done > "$F/list.txt"
 echo "file '$F/frame05.png'" >> "$F/list.txt"   # concat needs the last frame twice
 ffmpeg -loglevel error -y -f concat -safe 0 -i "$F/list.txt" \
   -vf "scale=840:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a" \
-  -loop 0 demo.gif
+  -loop 0 menu-demo.gif
 rm -rf "$F"
-echo "Wrote icon/demo.gif"
+echo "Wrote icon/menu-demo.gif"
